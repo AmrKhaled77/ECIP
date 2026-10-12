@@ -1,9 +1,30 @@
-"""URLs for climate variables and future scenarios."""
+"""URLs for climate data endpoints."""
 
 from django.urls import path
-from apps.climate_api.api.climate import climate_variables_list, future_scenarios_list
+from apps.climate_api.api.climate import (
+    climate_variables_list,
+    climate_observations,
+    latest_climate_map,
+    future_scenarios_list,
+    future_climate_observations,
+    future_climate_map,
+    future_heat_days_map,
+    climate_comparison,
+    protected_area_observations,
+    latest_protected_area_climate_map,
+    upload_netcdf,
+)
 
 urlpatterns = [
     path("climate-variables/", climate_variables_list),
+    path("climate-observations/", climate_observations),
+    path("latest-climate-map/", latest_climate_map),
     path("future-scenarios/", future_scenarios_list),
+    path("future-climate-observations/", future_climate_observations),
+    path("future-climate-map/", future_climate_map),
+    path("future-heat-days-map/", future_heat_days_map),
+    path("climate-comparison/", climate_comparison),
+    path("protected-area-observations/", protected_area_observations),
+    path("latest-protected-area-climate-map/", latest_protected_area_climate_map),
+    path("upload-netcdf/", upload_netcdf),
 ]
