@@ -92,7 +92,7 @@ def risk_raster_preview_png(request, layer_id):
         import numpy as np
         import rasterio
         from rasterio.enums import Resampling
-        from PIL import Image  # type: ignore[import-not-found]
+        from PIL import Image  
     except Exception:
         return JsonResponse({
             "ok": False,

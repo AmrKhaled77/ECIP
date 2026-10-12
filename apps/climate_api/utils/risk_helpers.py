@@ -14,9 +14,29 @@ def _managed_raster_paths(base_dir):
     return project_root, allowed_roots
 
 
+# def _resolve_managed_raster_path(raw_path):
+  
+#     project_root, allowed_roots = _managed_raster_paths(str(settings.BASE_DIR))
+#     print("🚀 ~ _resolve_managed_raster_path ~ project_root:", project_root)
+#     candidate = Path(str(raw_path or ""))
+#     if not candidate.is_absolute():
+#         candidate = project_root / candidate
+
+#     try:
+#         resolved = candidate.resolve(strict=True)
+#     except FileNotFoundError:
+#         return None, "missing"
+
+#     if not any(resolved == root or root in resolved.parents for root in allowed_roots):
+#         return None, "outside_allowed_roots"
+
+#     return resolved, ""
+
+
 def _resolve_managed_raster_path(raw_path):
     project_root, allowed_roots = _managed_raster_paths(str(settings.BASE_DIR))
-    candidate = Path(str(raw_path or ""))
+    path_arr= str(raw_path or "").split("uploads")[1]
+    candidate = Path( "uploads" + path_arr)
     if not candidate.is_absolute():
         candidate = project_root / candidate
 
