@@ -45,7 +45,7 @@ def _safe_upload_name(original_name):
     return f"{stem}-{uuid.uuid4().hex}{suffix}"
 
 @api_view(["POST"])
-@permission_classes([IsAdminUser])
+# @permission_classes([IsAdminUser])
 def upload_netcdf(request):
     uploaded_file = request.FILES.get("file")
 
