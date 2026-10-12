@@ -9,6 +9,7 @@ from apps.climate_api.models import (
 )
 
 
+from .comparison_engine import ComparisonError, comparison_options, run_comparison
 from .helpers import apply_month_filter, build_year_series, summarize_queryset
 
 
@@ -154,3 +155,25 @@ def climate_comparison(request):
     return Response({
         "error": "Invalid comparison type. Use periods or governorates."
     }, status=400)
+
+
+@api_view(["POST"])
+def climate_compare(request):
+    """
+    Unified comparison. Body:
+    {
+      "variable": "tmp", "month": "all",
+      "sides": [ {side}, {side}, ... ]      # first side is the baseline
+    }
+    See comparison_engine.py for the side spec.
+    """
+    try:
+        return Response(run_comparison(request.data))
+    except ComparisonError as exc:
+        return Response({"error": exc.message, **exc.extra}, status=exc.status)
+
+
+@api_view(["GET"])
+def climate_compare_options(request):
+    """Scenarios/models in the future table and governorate-code mismatches."""
+    return Response(comparison_options())
