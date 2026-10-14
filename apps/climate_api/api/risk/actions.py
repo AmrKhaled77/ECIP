@@ -17,8 +17,7 @@ from rest_framework.decorators import api_view, parser_classes
 from rest_framework.parsers import FormParser, MultiPartParser
 from rest_framework.response import Response
 
-
-# ── auth helpers ─────────────────────────────────────────────────────────────
+# ─────────────────────────── auth ────────────────────────────────────────────
 
 def _user_can_manage(request) -> bool:
     user = getattr(request, "user", None)
@@ -36,24 +35,20 @@ def _json(ok: bool, message: str, status: int = 200, **extra):
     return Response({"ok": ok, "message": message, **extra}, status=status)
 
 
-# ── model lookup ─────────────────────────────────────────────────────────────
+# ─────────────────────────── model lookup ────────────────────────────────────
 
 def _model():
-    """Find the risk layer model regardless of exact class name."""
+    """Return the risk-layer model class, tolerating minor name variations."""
     for m in apps.get_models():
         if m.__name__.lower() in {"riskgeotifflayer", "riskrasterlayer", "risklayer"}:
             return m
     return None
 
 
-def _fields(obj) -> set:
-    return {f.name for f in obj._meta.get_fields() if getattr(f, "concrete", False)}
-
-
 def _get_layer(layer_id: int):
     """
     Returns (Model, instance).
-    (None, None)  → model not found in Django app registry.
+    (None, None)  → model not found in registry.
     (Model, None) → record does not exist.
     """
     M = _model()
@@ -65,7 +60,20 @@ def _get_layer(layer_id: int):
         return M, None
 
 
-# ── path helpers ─────────────────────────────────────────────────────────────
+def _fields(obj) -> set:
+    """Concrete field names for the model instance (used with _set_if_exists)."""
+    return {f.name for f in obj._meta.get_fields() if getattr(f, "concrete", False)}
+
+
+def _set_if_exists(obj, name: str, value, fields: set) -> bool:
+    """Set an attribute only when the field exists on the model."""
+    if name in fields:
+        setattr(obj, name, value)
+        return True
+    return False
+
+
+# ─────────────────────────── path helpers ────────────────────────────────────
 
 def _project_root() -> Path:
     base = Path(getattr(settings, "BASE_DIR", Path.cwd()))
@@ -74,15 +82,6 @@ def _project_root() -> Path:
 
 def _backend_root() -> Path:
     return Path(getattr(settings, "BASE_DIR", _project_root() / "backend"))
-
-
-def _is_inside(path: Path, root: Path) -> bool:
-    try:
-        p = path.resolve()
-        r = root.resolve()
-        return p == r or r in p.parents
-    except Exception:
-        return False
 
 
 def _allowed_roots() -> list[Path]:
@@ -95,67 +94,82 @@ def _allowed_roots() -> list[Path]:
     ]
 
 
+def _is_inside(path: Path, root: Path) -> bool:
+    try:
+        p, r = path.resolve(), root.resolve()
+        return p == r or r in p.parents
+    except Exception:
+        return False
+
+
 def _managed_existing_path_from_raw(raw) -> Path | None:
+    """
+    Resolve a raw path string to a validated, existing GeoTIFF inside an
+    allowed upload directory.  Returns None if validation fails.
+    """
     if not raw:
         return None
-    root = _project_root()
-    backend = _backend_root()
     raw_text = str(raw).strip().strip('"').strip("'")
     if not raw_text:
         return None
     p = Path(raw_text)
+    root, backend = _project_root(), _backend_root()
     candidates = [p] if p.is_absolute() else [root / p, backend / p]
+    allowed = _allowed_roots()
     for candidate in candidates:
         try:
             resolved = candidate.resolve(strict=True)
         except Exception:
             continue
-        if not resolved.is_file():
-            continue
-        if resolved.suffix.lower() not in {".tif", ".tiff"}:
-            continue
-        if any(_is_inside(resolved, allowed) for allowed in _allowed_roots()):
-            return resolved
+        if resolved.is_file() and resolved.suffix.lower() in {".tif", ".tiff"}:
+            if any(_is_inside(resolved, a) for a in allowed):
+                return resolved
     return None
 
 
-# ── file-field introspection ─────────────────────────────────────────────────
+# ─────────────────────────── file-field introspection ────────────────────────
 
 def _metadata(obj) -> dict:
     meta = getattr(obj, "metadata_json", None)
     return meta if isinstance(meta, dict) else {}
 
 
-def _file_field_names(obj) -> list[str]:
-    names = []
+def _existing_file_field(obj):
+    """
+    Return (field_name, field_value) for the first non-empty Django FileField /
+    ImageField found on the model instance, or (None, None) if none exist.
+    """
+    # Known well-named file fields come first; then scan for FileField/ImageField types.
+    known = {"raster_file", "tif_file", "geotiff_file", "file", "raster", "source_file"}
+    candidates = []
     for f in obj._meta.get_fields():
         if not getattr(f, "concrete", False):
             continue
         typ = getattr(f, "get_internal_type", lambda: "")()
-        if typ in {"FileField", "ImageField"} or f.name in {
-            "raster_file", "tif_file", "geotiff_file", "file", "raster", "source_file"
-        }:
-            names.append(f.name)
-    return names
-
-
-def _existing_file_field(obj):
-    for name in _file_field_names(obj):
+        if f.name in known or typ in {"FileField", "ImageField"}:
+            candidates.append(f.name)
+    for name in candidates:
         val = getattr(obj, name, None)
-        if not val:
-            continue
-        try:
-            if getattr(val, "name", ""):
-                return name, val
-        except Exception:
-            pass
+        if val:
+            try:
+                if getattr(val, "name", ""):
+                    return name, val
+            except Exception:
+                pass
     return None, None
 
 
 def _resolved_raster_path(obj) -> Path | None:
-    """Resolve the real GeoTIFF path for both current and older ECIP records."""
-    raw_values = []
+    """
+    Walk every plausible source of a GeoTIFF path on the record—direct
+    attributes, metadata_json keys, Django file fields—and return the first
+    one that resolves to a real, allowed file on disk.
 
+    Falls back to a glob search in the upload tree using source_file_name.
+    """
+    raw_values: list[str] = []
+
+    # 1. Direct CharFields / path attributes
     for attr in (
         "raster_file_path", "file_path", "raster_path", "geotiff_path",
         "tif_path", "path", "safe_file_reference",
@@ -164,22 +178,23 @@ def _resolved_raster_path(obj) -> Path | None:
         if value:
             raw_values.append(str(value))
 
-    meta = _metadata(obj)
+    # 2. metadata_json keys
     for key in (
         "raster_file_path", "raster_rel_path", "backend_tif_path", "file_path",
         "raster_path", "geotiff_path", "tif_path", "path",
     ):
-        value = meta.get(key)
+        value = _metadata(obj).get(key)
         if value:
             raw_values.append(str(value))
 
-    name, val = _existing_file_field(obj)
-    if name and val:
+    # 3. Django FileField / ImageField
+    _, val = _existing_file_field(obj)
+    if val:
         for attr in ("path", "name"):
             try:
-                value = getattr(val, attr, "")
-                if value:
-                    raw_values.append(str(value))
+                fval = getattr(val, attr, "")
+                if fval:
+                    raw_values.append(str(fval))
             except Exception:
                 pass
 
@@ -188,55 +203,39 @@ def _resolved_raster_path(obj) -> Path | None:
         if found:
             return found
 
-    # Fallback: search upload tree by original source_file_name
+    # 4. Glob fallback using source_file_name
     source_name = str(getattr(obj, "source_file_name", "") or "").strip()
     if source_name:
         upload_root = _backend_root() / "uploads" / "risk_rasters"
         if upload_root.exists():
-            matches = list(upload_root.rglob(source_name))
+            matches = sorted(
+                (m for m in upload_root.rglob(source_name) if m.is_file() and m.suffix.lower() in {".tif", ".tiff"}),
+                key=lambda m: m.stat().st_mtime,
+                reverse=True,
+            )
             if matches:
-                matches.sort(key=lambda p: p.stat().st_mtime, reverse=True)
-                for m in matches:
-                    if m.is_file() and m.suffix.lower() in {".tif", ".tiff"}:
-                        return m.resolve()
+                return matches[0].resolve()
 
     return None
 
 
 def _delete_physical_file(obj) -> bool:
-    deleted = False
+    """
+    Delete the GeoTIFF from disk.  Uses _resolved_raster_path as the single
+    source of truth for the file location (which already covers FileFields
+    internally), so no second pass is needed.
+    """
     p = _resolved_raster_path(obj)
-    if p and p.exists() and any(_is_inside(p, allowed) for allowed in _allowed_roots()):
+    if p and p.exists() and any(_is_inside(p, a) for a in _allowed_roots()):
         try:
             p.unlink()
-            deleted = True
+            return True
         except Exception:
             pass
-
-    name, val = _existing_file_field(obj)
-    if name and val:
-        try:
-            val.delete(save=False)
-            deleted = True
-        except Exception:
-            try:
-                fp = Path(getattr(val, "path", ""))
-                if fp.exists() and any(_is_inside(fp, allowed) for allowed in _allowed_roots()):
-                    fp.unlink()
-                    deleted = True
-            except Exception:
-                pass
-    return deleted
-
-
-def _set_if_exists(obj, name: str, value, fields: set) -> bool:
-    if name in fields:
-        setattr(obj, name, value)
-        return True
     return False
 
 
-# ── views ─────────────────────────────────────────────────────────────────────
+# ─────────────────────────── views ───────────────────────────────────────────
 
 @api_view(["DELETE"])
 def delete_risk_raster_layer(request, layer_id: int):
@@ -271,6 +270,7 @@ def publish_risk_raster_layer(request, layer_id: int):
 
     fields = _fields(layer)
     raster_path = _resolved_raster_path(layer)
+
     if not raster_path:
         _set_if_exists(layer, "is_active", False, fields)
         meta = _metadata(layer)
@@ -294,7 +294,7 @@ def publish_risk_raster_layer(request, layer_id: int):
 
     return _json(
         True,
-        "تم نشر الخريطة على الخريطة." if publish_value else "تم إلغاء نشر الخريطة.",
+        "تم نشر الخريطة." if publish_value else "تم إلغاء نشر الخريطة.",
         layer_id=layer_id,
         is_active=publish_value,
         raster_file_exists=True,
@@ -314,11 +314,10 @@ def replace_risk_raster_layer(request, layer_id: int):
     if layer is None:
         return _json(False, "السجل غير موجود.", status=404)
 
-    upload = None
-    for key in ("tif_file", "file", "raster_file", "geotiff_file", "raster"):
-        if key in request.FILES:
-            upload = request.FILES[key]
-            break
+    upload = next(
+        (request.FILES[k] for k in ("tif_file", "file", "raster_file", "geotiff_file", "raster") if k in request.FILES),
+        None,
+    )
     if upload is None:
         return _json(False, "اختر ملف GeoTIFF للاستبدال.")
 
@@ -328,13 +327,11 @@ def replace_risk_raster_layer(request, layer_id: int):
         return _json(False, "الملف يجب أن يكون GeoTIFF بامتداد .tif أو .tiff.")
 
     fields = _fields(layer)
-    sector = str(getattr(layer, "sector_code", "general") or "general")
+    sector    = str(getattr(layer, "sector_code",    "general") or "general")
     subsector = str(getattr(layer, "subsector_code", "general") or "general")
-    year = str(getattr(layer, "year", "unknown") or "unknown")
-    upload_dir = (
-        _backend_root() / "uploads" / "risk_rasters" / "user_uploads"
-        / sector / subsector / year
-    )
+    year      = str(getattr(layer, "year",           "unknown") or "unknown")
+
+    upload_dir = _backend_root() / "uploads" / "risk_rasters" / "user_uploads" / sector / subsector / year
     upload_dir.mkdir(parents=True, exist_ok=True)
 
     safe_stem = slugify(Path(original_name).stem, allow_unicode=True) or f"risk_{layer_id}"
@@ -345,9 +342,9 @@ def replace_risk_raster_layer(request, layer_id: int):
         for chunk in upload.chunks():
             out.write(chunk)
 
-    # Remove old physical file
+    # Remove the old file (best-effort — don't fail the request if it's already gone)
     old_path = _resolved_raster_path(layer)
-    if old_path and old_path.exists() and any(_is_inside(old_path, allowed) for allowed in _allowed_roots()):
+    if old_path and old_path.exists() and any(_is_inside(old_path, a) for a in _allowed_roots()):
         try:
             old_path.unlink()
         except Exception:
