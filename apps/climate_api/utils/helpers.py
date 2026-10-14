@@ -1,6 +1,9 @@
 """Shared helper functions used across multiple API modules."""
 
 
+from django.http import JsonResponse
+
+
 def paginate_queryset(queryset, request, page_size: int = 50):
     """Simple offset-based pagination helper.
 
@@ -21,3 +24,9 @@ def paginate_queryset(queryset, request, page_size: int = 50):
         "page_size": page_size,
         "pages": -(-total // page_size),  # ceiling division
     }
+
+
+def json_error(message, status=400, **extra):
+    payload = {"ok": False, "error": str(message)}
+    payload.update(extra)
+    return JsonResponse(payload, status=status, json_dumps_params={"ensure_ascii": False})

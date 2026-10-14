@@ -1,4 +1,4 @@
-# ECIP — Egypt Climate Information Platform
+# ECIP -- Egypt Climate Information Platform  
 
 Django REST API backend for the Egypt Climate Information Platform.
 
