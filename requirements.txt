@@ -1,3 +1,9 @@
+Django>=6.1,<7.0
+djangorestframework>=3.18,<4.0
+psycopg2-binary>=2.9
+python-dotenv>=1.0
+django-cors-headers>=4.0
+xarray>=2024.0
 affine==3.0.1
 asgiref==3.12.1
 attrs==26.1.0
