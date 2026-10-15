@@ -1,10 +1,12 @@
 """Risk layer catalog — list and retrieve GeoTIFF layers."""
 
+from django.db.models.aggregates import Count
 from django.http import HttpResponse, JsonResponse
 from rest_framework.decorators import api_view
 
 from apps.climate_api.models.risk import RiskGeotiffLayer
-from apps.climate_api.utils.risk_helpers import _resolve_managed_raster_path, layer_to_dict
+from apps.climate_api.utils.risk.risk_helpers import _resolve_managed_raster_path, auth_user, catalog_layer_to_dict, layer_to_dict
+from config import settings
 
 
 @api_view(["GET"])
@@ -176,3 +178,51 @@ def risk_raster_preview_png(request, layer_id):
             "error": "Could not build risk raster preview.",
             "layer_id": layer.id,
         }, status=500)
+#under review
+@api_view(["GET"])
+def risk_raster_catalog(request):
+    ok, error = auth_user(request)
+    if not ok:
+        return error
+
+
+    qs = RiskGeotiffLayer.objects.annotate(
+        governorate_summary_count=Count("governorate_summaries")
+    ).order_by("-updated_at", "-id")
+
+    filters = {
+        "sector_code": request.GET.get("sector"),
+        "subsector_code": request.GET.get("subsector"),
+        "hazard_code": request.GET.get("hazard"),
+        "scenario": request.GET.get("scenario"),
+        "year": request.GET.get("year"),
+        "is_active": request.GET.get("is_active"),
+    }
+
+    for field, value in filters.items():
+        normalized =  str(value).replace("+", " ").strip()
+        if normalized is None:
+            continue
+        if field == "is_active":
+            normalized_bool = normalized.lower()
+            if normalized_bool in {"true", "1", "yes"}:
+                qs = qs.filter(is_active=True)
+            elif normalized_bool in {"false", "0", "no"}:
+                qs = qs.filter(is_active=False)
+            continue
+        qs = qs.filter(**{field: normalized})
+
+    limit = min(int(request.GET.get("limit", 500)), 1000)
+    rows = [catalog_layer_to_dict(layer) for layer in qs[:limit]]
+
+    return JsonResponse(
+        {
+            "ok": True,
+            "count": qs.count(),
+            "layers": rows,
+            "db_engine": settings.DATABASES['default']['ENGINE'].split('.')[-1],
+            "db_name": settings.DATABASES['default']['NAME'],
+        },
+        json_dumps_params={"ensure_ascii": False},
+    )
+
