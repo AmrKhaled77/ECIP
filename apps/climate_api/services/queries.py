@@ -3,18 +3,19 @@ Database query helpers / service layer.
 
 Keeps complex ORM queries out of views.
 """
-from django.db import  transaction
-from models import RiskGeoTIFFLayer
+from django.db import transaction
+
+from apps.climate_api.models.risk import RiskGeotiffLayer
 
 
 def upsert_layer(lookup: dict, values: dict):
     with transaction.atomic():
-        layer = RiskGeoTIFFLayer.objects.filter(**lookup).first()
+        layer = RiskGeotiffLayer.objects.filter(**lookup).first()
         created = layer is None
         old_path = None
 
         if created:
-            layer = RiskGeoTIFFLayer(**lookup)
+            layer = RiskGeotiffLayer(**lookup)
         else:
             old_path = layer.raster_file_path
 
@@ -23,4 +24,3 @@ def upsert_layer(lookup: dict, values: dict):
         layer.save()
 
     return layer, created, old_path
-

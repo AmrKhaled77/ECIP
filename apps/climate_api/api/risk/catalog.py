@@ -1,105 +1,94 @@
 """Risk layer catalog — list and retrieve GeoTIFF layers."""
 
-from django.db.models.aggregates import Count
+from django.conf import settings
+from django.db.models import Count
 from django.http import HttpResponse, JsonResponse
 from rest_framework.decorators import api_view
 
 from apps.climate_api.models.risk import RiskGeotiffLayer
-from apps.climate_api.utils.risk.risk_helpers import _resolve_managed_raster_path, auth_user, catalog_layer_to_dict, layer_to_dict
-from config import settings
+from apps.climate_api.utils.helpers import auth_user, json_error
+from apps.climate_api.utils.risk.risk_helpers import (
+    _resolve_managed_raster_path,
+    catalog_layer_to_dict,
+    layer_to_dict,
+    list_layers_payload,
+)
+from apps.climate_api.utils.risk.risk_validation import (
+    parse_layer_filters,
+    parse_limit
+)
+
+
+LAYER_FILTERS = (
+    ("sector", "sector_code"),
+    ("subsector", "subsector_code"),
+    ("hazard", "hazard_code"),
+    ("scenario", "scenario"),
+    ("year", "year"),
+)
+ACTIVE_FILTER_VALUES = {
+    "true": True,
+    "1": True,
+    "yes": True,
+    "false": False,
+    "0": False,
+    "no": False,
+}
 
 
 @api_view(["GET"])
 def risk_raster_layers(request):
-    filter_params = (
-        ("sector", "sector_code"),
-        ("subsector", "subsector_code"),
-        ("hazard", "hazard_code"),
-        ("scenario", "scenario"),
-        ("year", "year"),
-    )
-    filters = {}
-    for param, field in filter_params:
-        value = request.GET.get(param)
-        if value is None:
-            continue
-
-        normalized = value.replace("+", " ").strip()
-        if not normalized:
-            continue
-        if field == "year":
-            try:
-                normalized = int(normalized)
-            except ValueError:
-                return JsonResponse(
-                    {"ok": False, "error": "year must be an integer"},
-                    status=400,
-                    json_dumps_params={"ensure_ascii": False},
-                )
-        filters[field] = normalized
-
     try:
-        limit = int(request.GET.get("limit", 100))
-    except ValueError:
-        return JsonResponse(
-            {"ok": False, "error": "limit must be an integer between 1 and 500"},
-            status=400,
-            json_dumps_params={"ensure_ascii": False},
-        )
-    if not 1 <= limit <= 500:
-        return JsonResponse(
-            {"ok": False, "error": "limit must be between 1 and 500"},
-            status=400,
-            json_dumps_params={"ensure_ascii": False},
-        )
+        filters = parse_layer_filters(request)
+        limit = parse_limit(request, default=100, maximum=500)
+    except ValueError as exc:
+        return json_error(str(exc))
 
     qs = (
         RiskGeotiffLayer.objects.filter(is_active=True, **filters)
         .defer("transform_json", "created_at")
     )
-    count = qs.count()
-    rows = [layer_to_dict(layer, request=request) for layer in qs[:limit]]
-
     return JsonResponse(
-        {"ok": True, "count": count, "layers": rows},
+        list_layers_payload(
+            qs,
+            limit,
+            lambda layer: layer_to_dict(layer, request=request),
+        ),
         json_dumps_params={"ensure_ascii": False},
     )
+
 
 @api_view(["GET"])
 def risk_raster_layer_detail(request, layer_id):
     try:
         layer = RiskGeotiffLayer.objects.get(id=layer_id)
     except RiskGeotiffLayer.DoesNotExist:
-        return JsonResponse({"ok": False, "error": "Layer not found."}, status=404)
+        return json_error("Layer not found.", status=404)
 
-    return JsonResponse({"ok": True, "layer": layer_to_dict(layer, request=request)}, json_dumps_params={"ensure_ascii": False})
+    return JsonResponse(
+        {"ok": True, "layer": layer_to_dict(layer, request=request)},
+        json_dumps_params={"ensure_ascii": False},
+    )
 
 @api_view(["GET"])
 def risk_raster_preview_png(request, layer_id):
     try:
         layer = RiskGeotiffLayer.objects.get(id=layer_id)
     except RiskGeotiffLayer.DoesNotExist:
-        return JsonResponse({"ok": False, "error": "Layer not found."}, status=404)
+        return json_error("Layer not found.", status=404)
 
     raster_path, path_error = _resolve_managed_raster_path(layer.raster_file_path)
     if path_error:
-        return JsonResponse({
-            "ok": False,
-            "error": "Raster file not found.",
-            "layer_id": layer.id,
-        }, status=404)
+        return json_error("Raster file not found.", status=404, layer_id=layer.id)
 
     try:
         import io
         import numpy as np
         import rasterio
         from rasterio.enums import Resampling
-        from PIL import Image  
+        from PIL import Image
     except Exception:
-        return JsonResponse({
-            "ok": False,
-            "error": "Raster preview dependencies are missing.",
-        }, status=500)
+        return json_error("Raster preview dependencies are missing.", status=500)
 
     try:
         with rasterio.open(raster_path) as src:
@@ -120,11 +109,9 @@ def risk_raster_preview_png(request, layer_id):
         valid = arr.compressed()
 
         if valid.size == 0:
-            return JsonResponse({
-                "ok": False,
-                "error": "Raster contains no valid values.",
-                "layer_id": layer.id,
-            }, status=400)
+            return json_error(
+                "Raster contains no valid values.", status=400, layer_id=layer.id
+            )
 
         vmin = layer.scaled_min
         vmax = layer.scaled_max
@@ -173,56 +160,36 @@ def risk_raster_preview_png(request, layer_id):
         return response
 
     except Exception:
-        return JsonResponse({
-            "ok": False,
-            "error": "Could not build risk raster preview.",
-            "layer_id": layer.id,
-        }, status=500)
-#under review
+        return json_error(
+            "Could not build risk raster preview.", status=500, layer_id=layer.id
+        )
+
+
 @api_view(["GET"])
 def risk_raster_catalog(request):
     ok, error = auth_user(request)
     if not ok:
         return error
 
-
     qs = RiskGeotiffLayer.objects.annotate(
         governorate_summary_count=Count("governorate_summaries")
     ).order_by("-updated_at", "-id")
 
-    filters = {
-        "sector_code": request.GET.get("sector"),
-        "subsector_code": request.GET.get("subsector"),
-        "hazard_code": request.GET.get("hazard"),
-        "scenario": request.GET.get("scenario"),
-        "year": request.GET.get("year"),
-        "is_active": request.GET.get("is_active"),
-    }
+    try:
+        filters = parse_layer_filters(request, include_active=True)
+        limit = parse_limit(request, default=500, maximum=1000)
+    except ValueError as exc:
+        return json_error(str(exc))
 
-    for field, value in filters.items():
-        normalized =  str(value).replace("+", " ").strip()
-        if normalized is None:
-            continue
-        if field == "is_active":
-            normalized_bool = normalized.lower()
-            if normalized_bool in {"true", "1", "yes"}:
-                qs = qs.filter(is_active=True)
-            elif normalized_bool in {"false", "0", "no"}:
-                qs = qs.filter(is_active=False)
-            continue
-        qs = qs.filter(**{field: normalized})
-
-    limit = min(int(request.GET.get("limit", 500)), 1000)
-    rows = [catalog_layer_to_dict(layer) for layer in qs[:limit]]
+    qs = qs.filter(**filters)
 
     return JsonResponse(
-        {
-            "ok": True,
-            "count": qs.count(),
-            "layers": rows,
-            "db_engine": settings.DATABASES['default']['ENGINE'].split('.')[-1],
-            "db_name": settings.DATABASES['default']['NAME'],
-        },
+        list_layers_payload(
+            qs,
+            limit,
+            catalog_layer_to_dict,
+            db_engine=settings.DATABASES["default"]["ENGINE"].split(".")[-1],
+            db_name=settings.DATABASES["default"]["NAME"],
+        ),
         json_dumps_params={"ensure_ascii": False},
     )
-

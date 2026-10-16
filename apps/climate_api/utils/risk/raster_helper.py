@@ -1,5 +1,5 @@
 import math
-from click import Path
+from pathlib import Path
 import numpy as np
 import rasterio
 
@@ -120,5 +120,4 @@ def read_raster_metadata(tif_path: Path, scale_factor: float):
             "transform_json": [float(getattr(t, k)) for k in "abcdef"],
             "valid_pixel_count": int(count),
         }
-
 

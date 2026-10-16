@@ -1,6 +1,7 @@
-from pathlib import Path
 from datetime import datetime
 from functools import lru_cache
+from pathlib import Path
+
 from django.conf import settings
 
 from apps.climate_api.utils.fs_helper import safe_file_reference
@@ -18,8 +19,11 @@ def _managed_raster_paths(base_dir):
 
 def _resolve_managed_raster_path(raw_path):
     project_root, allowed_roots = _managed_raster_paths(str(settings.BASE_DIR))
-    path_arr= str(raw_path or "").split("uploads")[1]
-    candidate = Path( "uploads" + path_arr)
+    raw_path = str(raw_path or "").strip()
+    if not raw_path:
+        return None, "missing"
+
+    candidate = Path(raw_path)
     if not candidate.is_absolute():
         candidate = project_root / candidate
 
@@ -27,6 +31,8 @@ def _resolve_managed_raster_path(raw_path):
         resolved = candidate.resolve(strict=True)
     except FileNotFoundError:
         return None, "missing"
+    except OSError:
+        return None, "unreadable"
 
     if not any(resolved == root or root in resolved.parents for root in allowed_roots):
         return None, "outside_allowed_roots"
@@ -38,22 +44,25 @@ def _preview_url_for_layer(request, layer, raster_path_is_managed):
     raw = str(layer.preview_url or "").strip()
 
     if raw:
-        if raw.startswith("http://") or raw.startswith("https://"):
+        if raw.startswith(("http://", "https://")):
             return raw
         if request is not None:
             return request.build_absolute_uri(raw)
 
     if request is not None and raster_path_is_managed:
-        version = int(layer.updated_at.timestamp()) if layer.updated_at else int(datetime.now().timestamp())
+        version = (
+            int(layer.updated_at.timestamp())
+            if layer.updated_at
+            else int(datetime.now().timestamp())
+        )
         return request.build_absolute_uri(
-            f"/api/risk-rasters/layer/{layer.id}/preview.png?v={version}"
+            f"/api/v1/risk-rasters/layer/{layer.id}/preview.png?v={version}"
         )
 
     return raw
 
-# i think they are the same see this 
-def layer_to_dict(layer, request=None):
-    _, path_error = _resolve_managed_raster_path(layer.raster_file_path)
+
+def _common_layer_fields(layer):
     return {
         "id": layer.id,
         "sector_code": layer.sector_code,
@@ -68,8 +77,15 @@ def layer_to_dict(layer, request=None):
         "year": layer.year,
         "scenario": layer.scenario,
         "temporal_resolution": layer.temporal_resolution,
-        "preview_url": _preview_url_for_layer(request, layer, not path_error),
         "source_file_name": layer.source_file_name,
+    }
+
+
+def layer_to_dict(layer, request=None):
+    _, path_error = _resolve_managed_raster_path(layer.raster_file_path)
+    return {
+        **_common_layer_fields(layer),
+        "preview_url": _preview_url_for_layer(request, layer, not path_error),
         "raster_file_exists": not path_error,
         "crs": layer.crs,
         "dtype": layer.dtype,
@@ -88,12 +104,20 @@ def layer_to_dict(layer, request=None):
         "scaled_mean": layer.scaled_mean,
         "scaled_std": layer.scaled_std,
         "bounds": layer.bounds_json,
-        "leaflet_bounds": [[layer.bounds_json[1], layer.bounds_json[0]], [layer.bounds_json[3], layer.bounds_json[2]]] if isinstance(layer.bounds_json, list) and len(layer.bounds_json) == 4 else None,
+        "leaflet_bounds": (
+            [
+                [layer.bounds_json[1], layer.bounds_json[0]],
+                [layer.bounds_json[3], layer.bounds_json[2]],
+            ]
+            if isinstance(layer.bounds_json, list) and len(layer.bounds_json) == 4
+            else None
+        ),
         "classification": layer.classification_json,
         "metadata": layer.metadata_json,
         "is_active": layer.is_active,
         "updated_at": layer.updated_at.isoformat() if layer.updated_at else None,
     }
+
 
 def catalog_layer_to_dict(layer):
     raster_path, path_error = _resolve_managed_raster_path(layer.raster_file_path)
@@ -105,20 +129,7 @@ def catalog_layer_to_dict(layer):
         summary_count = layer.governorate_summaries.count()
 
     return {
-        "id": layer.id,
-        "sector_code": layer.sector_code,
-        "sector_name_ar": layer.sector_name_ar,
-        "sector_name_en": layer.sector_name_en,
-        "subsector_code": layer.subsector_code,
-        "subsector_name_ar": layer.subsector_name_ar,
-        "subsector_name_en": layer.subsector_name_en,
-        "hazard_code": layer.hazard_code,
-        "hazard_name_ar": layer.hazard_name_ar,
-        "hazard_name_en": layer.hazard_name_en,
-        "year": layer.year,
-        "scenario": layer.scenario,
-        "temporal_resolution": layer.temporal_resolution,
-        "source_file_name": layer.source_file_name,
+        **_common_layer_fields(layer),
         "safe_file_reference": safe_file_reference(layer),
         "raster_file_exists": not path_error and bool(raster_path),
         "raster_file_status": path_error or "ok",
@@ -129,10 +140,20 @@ def catalog_layer_to_dict(layer):
         "scaled_min": layer.scaled_min,
         "scaled_max": layer.scaled_max,
         "is_active": layer.is_active,
-        "status": metadata.get("status") or ("published" if layer.is_active else "stored_not_published"),
+        "status": metadata.get("status")
+        or ("published" if layer.is_active else "stored_not_published"),
         "uploaded_by": uploaded_by,
         "governorate_summary_count": summary_count,
         "created_at": layer.created_at.isoformat() if layer.created_at else None,
         "updated_at": layer.updated_at.isoformat() if layer.updated_at else None,
+    }
+
+
+def list_layers_payload(queryset, limit, serializer, **metadata):
+    return {
+        "ok": True,
+        "count": queryset.count(),
+        "layers": [serializer(layer) for layer in queryset[:limit]],
+        **metadata,
     }
 

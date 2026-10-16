@@ -1,9 +1,3 @@
-"""Risk layer upload endpoint.
-
-Phase 2 behavior: the GeoTIFF is validated, stored in a private backend folder,
-and its metadata is saved to PostgreSQL. The layer is NOT published on the map
-(`is_active=False`, no preview URL).
-"""
 import logging
 from pathlib import Path
 
@@ -13,17 +7,21 @@ from django.http import JsonResponse
 from rest_framework.decorators import api_view
 
 from apps.climate_api.utils.risk.raster_helper import classification, read_raster_metadata
-from apps.climate_api.utils.risk.risk_helpers import  _json_error, auth_user
-from apps.climate_api.utils.risk.risk_validation import  validate_request, UploadValidationError
-from apps.climate_api.utils.fs_helper import remove_quietly,relative_path,save_upload,get_project_root
+from apps.climate_api.utils.helpers import auth_user, json_error
+from apps.climate_api.utils.risk.risk_validation import (
+    UploadValidationError,
+    validate_upload_request,
+)
+from apps.climate_api.utils.fs_helper import (
+    get_project_root,
+    relative_path,
+    remove_quietly,
+    save_upload,
+)
 from apps.climate_api.services.queries import upsert_layer
-
-
-
 
 logger = logging.getLogger(__name__)
 
-# Metadata keys that map 1:1 onto RiskGeoTIFFLayer model fields.
 RASTER_MODEL_FIELDS = (
     "crs", "dtype", "width", "height",
     "pixel_size_x", "pixel_size_y", "nodata_value",
@@ -32,7 +30,6 @@ RASTER_MODEL_FIELDS = (
     "bounds_json", "transform_json",
 )
 
-# Metadata keys echoed back in the API response.
 RESPONSE_META_FIELDS = (
     "crs", "dtype", "width", "height",
     "raw_min", "raw_max", "raw_mean", "raw_std",
@@ -48,9 +45,9 @@ def upload_risk_raster(request):
         return error
 # validate the request and parse the form
     try:
-        form = validate_request(request)
+        form = validate_upload_request(request)
     except UploadValidationError as exc:
-        return _json_error(str(exc))
+        return json_error(str(exc), status=exc.status_code)
 
     project_root = get_project_root()
     scale_factor = form["scale_factor"]
@@ -63,12 +60,12 @@ def upload_risk_raster(request):
         meta = read_raster_metadata(tif_path, scale_factor)
     except RuntimeError as exc:
         remove_quietly(tif_path)
-        return _json_error(str(exc), status=400, message_en=str(exc))
+        return json_error(str(exc), status=400, message_en=str(exc))
     except Exception:
         remove_quietly(tif_path)
         logger.exception("Could not read uploaded risk GeoTIFF metadata.")
         msg = "Could not read GeoTIFF metadata. Check that the file is a valid raster."
-        return _json_error(msg, status=400, message_en=msg)
+        return json_error(msg, status=400, message_en=msg)
 
     raster_rel_path = relative_path(tif_path, project_root)
     classes = classification(meta["scaled_min"], meta["scaled_max"])
@@ -122,7 +119,7 @@ def upload_risk_raster(request):
         remove_quietly(tif_path)
         logger.exception("Could not save uploaded risk GeoTIFF record.")
         msg = "Could not save the risk raster record to PostgreSQL ecip_db."
-        return _json_error(msg, status=500, message_en=msg)
+        return json_error(msg, status=500, message_en=msg)
 
     # 4. Clean up the raster this upload replaced ----------------------------
     if old_path and old_path != raster_rel_path:

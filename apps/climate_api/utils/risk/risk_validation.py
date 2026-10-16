@@ -1,18 +1,21 @@
 import re
+import math
+from pathlib import Path
 
-from click import Path
+from django.conf import settings
 
-from apps.climate_api.api.risk.upload import UploadValidationError
-from config import settings
+from apps.climate_api.api.risk.catalog import ACTIVE_FILTER_VALUES, LAYER_FILTERS, LAYER_FILTERS
+
 
 class UploadValidationError(Exception):
-    def __init__(self, message, statusCode):
-        super().__init__(message ,statusCode=400)
-        self.message_en = message
-        self.statusCode =statusCode
+    def __init__(self, message, status_code=400):
+        super().__init__(message)
+        self.status_code = status_code
 
 
-MAX_RISK_RASTER_UPLOAD_SIZE = int(settings.ECIP_MAX_RISK_RASTER_UPLOAD_SIZE or 100 * 1024 * 1024)  # 100 MB
+MAX_RISK_RASTER_UPLOAD_SIZE = int(
+    getattr(settings, "ECIP_MAX_RISK_RASTER_UPLOAD_SIZE", None) or 100 * 1024 * 1024
+)
 
 ALLOWED_EXTENSIONS = {".tif", ".tiff"}
 FILE_FIELD_NAMES = ("tif_file", "file", "raster", "raster_file")
@@ -44,9 +47,13 @@ def post_str(post, key, default=""):
 
 def parse_year(raw):
     try:
-        if raw >2100 or raw < 1901:
+        year = float(str(raw).strip())
+        if not math.isfinite(year) or not year.is_integer():
             return None
-        return int(float(str(raw).strip()))
+        year = int(year)
+        if year > 2100 or year < 1901:
+            return None
+        return year
     except (TypeError, ValueError):
         return None
 
@@ -55,9 +62,12 @@ def parse_scale_factor(raw):
     if raw is None or not str(raw).strip():
         return 1.0
     try:
-        return float(str(raw).strip())
+        scale_factor = float(str(raw).strip())
     except ValueError:
-        raise UploadValidationError("scale_factor must be a number.",404)
+        raise UploadValidationError("scale_factor must be a number.") from None
+    if not math.isfinite(scale_factor):
+        raise UploadValidationError("scale_factor must be a finite number.")
+    return scale_factor
 
 
 def get_uploaded_file(request):
@@ -68,16 +78,17 @@ def get_uploaded_file(request):
     return None
 
 
-def validate_request(request):
+def validate_upload_request(request):
     """Validate the request and return every value the view needs."""
     tif_file = get_uploaded_file(request)
     if not tif_file:
-        raise UploadValidationError("Please choose a GeoTIFF file (.tif or .tiff).",404)
+        raise UploadValidationError("Please choose a GeoTIFF file (.tif or .tiff).")
 
     if tif_file.size > MAX_RISK_RASTER_UPLOAD_SIZE:
         max_mb = MAX_RISK_RASTER_UPLOAD_SIZE // (1024 * 1024)
         raise UploadValidationError(
-            f"GeoTIFF file is too large. Maximum allowed size is {max_mb} MB.",405
+            f"GeoTIFF file is too large. Maximum allowed size is {max_mb} MB.",
+            status_code=413,
         )
 
     original_name = Path(tif_file.name).name
@@ -91,12 +102,12 @@ def validate_request(request):
     year = parse_year(post.get("year"))
 
     if not sector:
-        raise UploadValidationError("Sector is required.",404)
+        raise UploadValidationError("Sector is required.")
     if not subsector:
-        raise UploadValidationError("Subsector is required.",404)
+        raise UploadValidationError("Subsector is required.")
     if year is None:
         raise UploadValidationError(
-            "Year is required and must be numeric, for example 2050.",404
+            "Year is required and must be a whole year between 1901 and 2100."
         )
 
     return {
@@ -120,3 +131,46 @@ def validate_request(request):
         "hazard_name_en": post_str(post, "hazard_name_en", DEFAULT_HAZARD_NAME_EN),
     }
 
+
+def parse_layer_filters(request, include_active=False):
+    filter_params = LAYER_FILTERS
+    if include_active:
+        filter_params += (("is_active", "is_active"),)
+
+    filters = {}
+    for param, field in filter_params:
+        value = request.query_params.get(param)
+        if value is None:
+            continue
+
+        normalized = value.replace("+", " ").strip()
+        if not normalized:
+            continue
+
+        if field == "year":
+            try:
+                normalized = int(normalized)
+            except ValueError:
+                raise ValueError("year must be an integer") from None
+        elif field == "is_active":
+            try:
+                normalized = ACTIVE_FILTER_VALUES[normalized.lower()]
+            except KeyError:
+                raise ValueError("is_active must be a boolean") from None
+
+        filters[field] = normalized
+
+    return filters
+
+
+def parse_limit(request, default, maximum):
+    try:
+        limit = int(request.query_params.get("limit", default))
+    except ValueError:
+        raise ValueError(
+            f"limit must be an integer between 1 and {maximum}"
+        ) from None
+
+    if not 1 <= limit <= maximum:
+        raise ValueError(f"limit must be between 1 and {maximum}")
+    return limit
