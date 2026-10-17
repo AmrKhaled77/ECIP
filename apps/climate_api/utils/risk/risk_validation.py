@@ -4,7 +4,6 @@ from pathlib import Path
 
 from django.conf import settings
 
-from apps.climate_api.api.risk.catalog import ACTIVE_FILTER_VALUES, LAYER_FILTERS, LAYER_FILTERS
 
 
 class UploadValidationError(Exception):
@@ -12,6 +11,22 @@ class UploadValidationError(Exception):
         super().__init__(message)
         self.status_code = status_code
 
+ACTIVE_FILTER_VALUES = {
+    "true": True,
+    "1": True,
+    "yes": True,
+    "false": False,
+    "0": False,
+    "no": False,
+}
+
+LAYER_FILTERS = (
+    ("sector", "sector_code"),
+    ("subsector", "subsector_code"),
+    ("hazard", "hazard_code"),
+    ("scenario", "scenario"),
+    ("year", "year"),
+)
 
 MAX_RISK_RASTER_UPLOAD_SIZE = int(
     getattr(settings, "ECIP_MAX_RISK_RASTER_UPLOAD_SIZE", None) or 100 * 1024 * 1024

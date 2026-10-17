@@ -8,7 +8,7 @@ from rest_framework.decorators import api_view
 from apps.climate_api.models.risk import RiskGeotiffLayer
 from apps.climate_api.utils.helpers import auth_user, json_error
 from apps.climate_api.utils.risk.risk_helpers import (
-    _resolve_managed_raster_path,
+    resolve_managed_raster_path,
     catalog_layer_to_dict,
     layer_to_dict,
     list_layers_payload,
@@ -77,7 +77,8 @@ def risk_raster_preview_png(request, layer_id):
     except RiskGeotiffLayer.DoesNotExist:
         return json_error("Layer not found.", status=404)
 
-    raster_path, path_error = _resolve_managed_raster_path(layer.raster_file_path)
+    raster_path, path_error = resolve_managed_raster_path(layer.raster_file_path)
+    print("🚀 ~ risk_raster_preview_png ~ raster_path:", raster_path)
     if path_error:
         return json_error("Raster file not found.", status=404, layer_id=layer.id)
 

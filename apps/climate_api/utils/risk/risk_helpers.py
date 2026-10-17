@@ -12,18 +12,14 @@ def _managed_raster_paths(base_dir):
     project_root = Path(base_dir).resolve()
     allowed_roots = (
         (project_root / "uploads").resolve(),
-        (project_root / "public_data" / "risk_rasters").resolve(),
     )
     return project_root, allowed_roots
 
-
-def _resolve_managed_raster_path(raw_path):
+def resolve_managed_raster_path(raw_path):
     project_root, allowed_roots = _managed_raster_paths(str(settings.BASE_DIR))
-    raw_path = str(raw_path or "").strip()
-    if not raw_path:
-        return None, "missing"
-
-    candidate = Path(raw_path)
+    path_arr= str(raw_path or "").split("uploads")[1]
+    candidate = Path( "uploads" + path_arr)
+    print("🚀 candidate:", candidate)
     if not candidate.is_absolute():
         candidate = project_root / candidate
 
@@ -31,13 +27,12 @@ def _resolve_managed_raster_path(raw_path):
         resolved = candidate.resolve(strict=True)
     except FileNotFoundError:
         return None, "missing"
-    except OSError:
-        return None, "unreadable"
 
     if not any(resolved == root or root in resolved.parents for root in allowed_roots):
         return None, "outside_allowed_roots"
 
     return resolved, ""
+
 
 
 def _preview_url_for_layer(request, layer, raster_path_is_managed):
@@ -82,7 +77,7 @@ def _common_layer_fields(layer):
 
 
 def layer_to_dict(layer, request=None):
-    _, path_error = _resolve_managed_raster_path(layer.raster_file_path)
+    _, path_error = resolve_managed_raster_path(layer.raster_file_path)
     return {
         **_common_layer_fields(layer),
         "preview_url": _preview_url_for_layer(request, layer, not path_error),
@@ -120,7 +115,7 @@ def layer_to_dict(layer, request=None):
 
 
 def catalog_layer_to_dict(layer):
-    raster_path, path_error = _resolve_managed_raster_path(layer.raster_file_path)
+    raster_path, path_error = resolve_managed_raster_path(layer.raster_file_path)
     metadata = layer.metadata_json if isinstance(layer.metadata_json, dict) else {}
     uploaded_by = metadata.get("uploaded_by") or metadata.get("uploaded_by_username") or ""
 
