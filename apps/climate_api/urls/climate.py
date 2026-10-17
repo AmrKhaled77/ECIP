@@ -1,6 +1,7 @@
 """URLs for climate data endpoints."""
 
 from django.urls import path
+from apps.climate_api.api.climate.uploads import import_netcdf_to_db
 from apps.climate_api.api.climate import (
     climate_variables_list,
     climate_observations,
@@ -31,4 +32,5 @@ urlpatterns = [
     path("protected-area-observations/", protected_area_observations),
     path("latest-protected-area-climate-map/", latest_protected_area_climate_map),
     path("upload-netcdf/", upload_netcdf),
+    path("import-netcdf/", import_netcdf_to_db),
 ]

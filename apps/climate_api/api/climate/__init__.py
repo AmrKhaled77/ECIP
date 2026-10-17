@@ -23,4 +23,4 @@ from .comparison import (
     climate_compare_options,
 )
 
-from .uploads import upload_netcdf
+from .uploads import upload_netcdf, import_netcdf_to_db
