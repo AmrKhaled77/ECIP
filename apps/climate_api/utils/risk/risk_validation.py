@@ -29,7 +29,7 @@ LAYER_FILTERS = (
 )
 
 MAX_RISK_RASTER_UPLOAD_SIZE = int(
-    getattr(settings, "ECIP_MAX_RISK_RASTER_UPLOAD_SIZE", None) or 100 * 1024 * 1024
+    getattr(settings, "ECIP_MAX_RISK_RASTER_UPLOAD_SIZE", None) or 1000 * 1024 * 1024
 )
 
 ALLOWED_EXTENSIONS = {".tif", ".tiff"}

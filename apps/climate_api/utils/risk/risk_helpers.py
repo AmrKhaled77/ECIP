@@ -17,8 +17,16 @@ def _managed_raster_paths(base_dir):
 
 def resolve_managed_raster_path(raw_path):
     project_root, allowed_roots = _managed_raster_paths(str(settings.BASE_DIR))
-    path_arr= str(raw_path or "").split("uploads")[1]
-    candidate = Path( "uploads" + path_arr)
+    if str(raw_path).startswith("uploads") :
+        path_arr= str(raw_path )
+        print("🚀 ~ resolve_managed_raster_path ~ path_arr:", path_arr)
+        candidate = Path( path_arr)
+
+    else:
+        path_arr= str(raw_path or "").split("\\uploads")[1]
+        print("🚀 ~ resolve_managed_raster_path ~ path_arr:", path_arr)
+        candidate = Path( "uploads"+ path_arr)
+
     print("🚀 candidate:", candidate)
     if not candidate.is_absolute():
         candidate = project_root / candidate
@@ -34,10 +42,8 @@ def resolve_managed_raster_path(raw_path):
     return resolved, ""
 
 
-
-def _preview_url_for_layer(request, layer, raster_path_is_managed):
+def preview_url_for_layer(request, layer, raster_path_is_managed):
     raw = str(layer.preview_url or "").strip()
-
     if raw:
         if raw.startswith(("http://", "https://")):
             return raw
@@ -73,6 +79,7 @@ def _common_layer_fields(layer):
         "scenario": layer.scenario,
         "temporal_resolution": layer.temporal_resolution,
         "source_file_name": layer.source_file_name,
+        "raster_path":layer.raster_file_path,
     }
 
 
@@ -80,7 +87,7 @@ def layer_to_dict(layer, request=None):
     _, path_error = resolve_managed_raster_path(layer.raster_file_path)
     return {
         **_common_layer_fields(layer),
-        "preview_url": _preview_url_for_layer(request, layer, not path_error),
+        "preview_url": preview_url_for_layer(request, layer, not path_error),
         "raster_file_exists": not path_error,
         "crs": layer.crs,
         "dtype": layer.dtype,

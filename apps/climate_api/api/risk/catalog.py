@@ -36,6 +36,16 @@ ACTIVE_FILTER_VALUES = {
 }
 
 
+TRUTHY = {"1", "true", "yes", "on", "y"}
+
+
+def parse_bool(value, default=False):
+    """Accepts 1/true/yes/on/y (case-insensitive); anything else is False."""
+    if value is None:
+        return default
+    return str(value).strip().lower() in TRUTHY
+
+
 @api_view(["GET"])
 def risk_raster_layers(request):
     try:
@@ -44,10 +54,15 @@ def risk_raster_layers(request):
     except ValueError as exc:
         return json_error(str(exc))
 
-    qs = (
-        RiskGeotiffLayer.objects.filter(is_active=True, **filters)
-        .defer("transform_json", "created_at")
-    )
+    include_inactive = parse_bool(request.query_params.get("include_inactive"))
+
+    qs = RiskGeotiffLayer.objects.filter(**filters).defer("transform_json", "created_at")
+
+    # Default: active layers only. Skip this if the caller asked for
+    # inactive layers or already filtered on is_active explicitly.
+    if not include_inactive and "is_active" not in filters:
+        qs = qs.filter(is_active=True)
+
     return JsonResponse(
         list_layers_payload(
             qs,
@@ -56,8 +71,6 @@ def risk_raster_layers(request):
         ),
         json_dumps_params={"ensure_ascii": False},
     )
-
-
 @api_view(["GET"])
 def risk_raster_layer_detail(request, layer_id):
     try:
@@ -70,6 +83,7 @@ def risk_raster_layer_detail(request, layer_id):
         json_dumps_params={"ensure_ascii": False},
     )
 
+
 @api_view(["GET"])
 def risk_raster_preview_png(request, layer_id):
     try:
@@ -78,7 +92,8 @@ def risk_raster_preview_png(request, layer_id):
         return json_error("Layer not found.", status=404)
 
     raster_path, path_error = resolve_managed_raster_path(layer.raster_file_path)
-    print("🚀 ~ risk_raster_preview_png ~ raster_path:", raster_path)
+    print("🚀 ~ risk_raster_preview_png ~ path_error:", path_error)
+    print("🚀 ~ risk_raster_preview_png ~ layer.raster_file_path:", layer.raster_file_path)
     if path_error:
         return json_error("Raster file not found.", status=404, layer_id=layer.id)
 
@@ -165,32 +180,31 @@ def risk_raster_preview_png(request, layer_id):
             "Could not build risk raster preview.", status=500, layer_id=layer.id
         )
 
+# @api_view(["GET"])
+# def risk_raster_catalog(request):
+#     # ok, error = auth_user(request)
+#     # if not ok:
+#     #     return error
 
-@api_view(["GET"])
-def risk_raster_catalog(request):
-    ok, error = auth_user(request)
-    if not ok:
-        return error
+#     qs = RiskGeotiffLayer.objects.annotate(
+#         governorate_summary_count=Count("governorate_summaries")
+#     ).order_by("-updated_at", "-id")
 
-    qs = RiskGeotiffLayer.objects.annotate(
-        governorate_summary_count=Count("governorate_summaries")
-    ).order_by("-updated_at", "-id")
+#     try:
+#         filters = parse_layer_filters(request, include_active=True)
+#         limit = parse_limit(request, default=500, maximum=1000)
+#     except ValueError as exc:
+#         return json_error(str(exc))
 
-    try:
-        filters = parse_layer_filters(request, include_active=True)
-        limit = parse_limit(request, default=500, maximum=1000)
-    except ValueError as exc:
-        return json_error(str(exc))
+#     qs = qs.filter(**filters)
 
-    qs = qs.filter(**filters)
-
-    return JsonResponse(
-        list_layers_payload(
-            qs,
-            limit,
-            catalog_layer_to_dict,
-            db_engine=settings.DATABASES["default"]["ENGINE"].split(".")[-1],
-            db_name=settings.DATABASES["default"]["NAME"],
-        ),
-        json_dumps_params={"ensure_ascii": False},
-    )
+#     return JsonResponse(
+#         list_layers_payload(
+#             qs,
+#             limit,
+#             catalog_layer_to_dict,
+#             db_engine=settings.DATABASES["default"]["ENGINE"].split(".")[-1],
+#             db_name=settings.DATABASES["default"]["NAME"],
+#         ),
+#         json_dumps_params={"ensure_ascii": False},
+#     )

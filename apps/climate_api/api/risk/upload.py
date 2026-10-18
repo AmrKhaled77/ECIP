@@ -8,6 +8,7 @@ from rest_framework.decorators import api_view
 
 from apps.climate_api.utils.risk.raster_helper import classification, read_raster_metadata
 from apps.climate_api.utils.helpers import auth_user, json_error
+from apps.climate_api.utils.risk.risk_helpers import preview_url_for_layer
 from apps.climate_api.utils.risk.risk_validation import (
     UploadValidationError,
     validate_upload_request,
@@ -40,9 +41,9 @@ RESPONSE_META_FIELDS = (
 @api_view(["POST"])
 def upload_risk_raster(request):
     # check user authentication and permissions
-    ok, error = auth_user(request)
-    if not ok:
-        return error
+    # ok, error = auth_user(request)
+    # if not ok:
+    #     return error
 # validate the request and parse the form
     try:
         form = validate_upload_request(request)
@@ -88,8 +89,9 @@ def upload_risk_raster(request):
         "hazard_name_en": form["hazard_name_en"],
         "temporal_resolution": form["temporal_resolution"],
         "source_file_name": form["original_name"],
+        "is_active":True,
         "raster_file_path": raster_rel_path,
-        "preview_url": "",  # Phase 2 generates no public preview.
+        "preview_url":"",  
         "value_scale": scale_factor,
         "classification_json": classes,
         "metadata_json": {
@@ -108,8 +110,6 @@ def upload_risk_raster(request):
             "nodata_value": meta["nodata_value"],
             "scale_factor": scale_factor,
         },
-        # Critical Phase 2 behaviour: stored in DB but hidden from map endpoints.
-        "is_active": False,
         **{key: meta[key] for key in RASTER_MODEL_FIELDS},
     }
 

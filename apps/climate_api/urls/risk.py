@@ -13,10 +13,10 @@ urlpatterns = [
     path("risk-rasters/layers/", catalog.risk_raster_layers),
     path("risk-rasters/layer/<int:layer_id>/", catalog.risk_raster_layer_detail),
     path("risk-rasters/layer/<int:layer_id>/preview.png", catalog.risk_raster_preview_png),
-    path("risk-rasters/catalog/", catalog.risk_raster_catalog),
+    # path("risk-rasters/catalog/", catalog.risk_raster_catalog),
 
     path("risk-rasters/upload/", upload.upload_risk_raster),
 
-]
+] 
 
 
