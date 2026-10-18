@@ -3,6 +3,8 @@
 
 from django.http import JsonResponse
 
+from apps.climate_api.api.auth.permissions import IsAdminOrStaff
+
 
 def paginate_queryset(queryset, request, page_size: int = 50):
     """Simple offset-based pagination helper.
@@ -30,3 +32,14 @@ def json_error(message, status=400, **extra):
     payload = {"ok": False, "error": str(message)}
     payload.update(extra)
     return JsonResponse(payload, status=status, json_dumps_params={"ensure_ascii": False})
+
+
+def auth_user(request):
+    user = getattr(request, "user", None)
+    if not user or not user.is_authenticated:
+        return False, json_error("Login required.", status=401)
+
+    if not IsAdminOrStaff().has_permission(request, view=None):
+        return False, json_error("Staff permission required.", status=403)
+
+    return True, None
