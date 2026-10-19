@@ -5,7 +5,7 @@ preview endpoint) and hardens it for stored Windows-style paths.
 """
 from pathlib import Path
 
-from apps.climate_api.utils.risk_helpers import _resolve_managed_raster_path
+from apps.climate_api.utils.risk.risk_helpers import resolve_managed_raster_path
 
 
 def resolve_managed_path(raw_path) -> Path | None:
@@ -14,7 +14,7 @@ def resolve_managed_path(raw_path) -> Path | None:
     if "uploads" not in normalized:
         return None
     try:
-        path, error = _resolve_managed_raster_path(normalized)
+        path, error = resolve_managed_raster_path(normalized)
     except (IndexError, OSError, ValueError):
         return None
     return None if error else path
