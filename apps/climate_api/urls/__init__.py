@@ -14,5 +14,6 @@ urlpatterns = [
     path("", include("apps.climate_api.urls.export_center")),
     path("", include("apps.climate_api.urls.chatbot")),
     path("auth/", include("apps.climate_api.urls.auth")),
-    path("", include("apps.climate_api.urls.governorate_profiles"))
+    path("", include("apps.climate_api.urls.governorate_profiles")),
+    path("export/", include("apps.climate_api.urls.export_center"))
 ]
