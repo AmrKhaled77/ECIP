@@ -32,10 +32,11 @@ def save_upload(form, project_root: Path):
     )
     upload_dir.mkdir(parents=True, exist_ok=True)
 
-    stem = (
-        slugify(Path(form["original_name"]).stem, allow_unicode=True)
-        or f"{form['sector']}_{form['subsector']}_{form['year']}"
-    )
+    tif_code = Path(form["original_name"]).stem
+    stem = slugify(
+        f"{form['sector']}_{form['year']}_{tif_code}",
+        allow_unicode=True,
+    ) or f"{form['sector']}_{form['year']}"
     stored_name = f"{stem}_{uuid.uuid4().hex[:12]}{form['ext']}"
     tif_path = upload_dir / stored_name
 

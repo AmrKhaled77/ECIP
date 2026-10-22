@@ -4,6 +4,7 @@ from pathlib import Path
 
 from django.conf import settings
 
+from apps.climate_api.models.risk import SectorRiskCategory
 
 
 class UploadValidationError(Exception):
@@ -112,36 +113,76 @@ def validate_upload_request(request):
         raise UploadValidationError("Only .tif or .tiff GeoTIFF files are accepted.")
 
     post = request.POST
-    sector = clean_code(post.get("sector"))
-    subsector = clean_code(post.get("subsector"))
+    raw_sector_id = post.get("sector_id") or post.get("sector")
+    raw_subsector_id = post.get("subsector_id") or post.get("subsector")
     year = parse_year(post.get("year"))
 
-    if not sector:
-        raise UploadValidationError("Sector is required.")
-    if not subsector:
-        raise UploadValidationError("Subsector is required.")
+    if not raw_sector_id:
+        raise UploadValidationError("Sector ID is required.")
+    if not raw_subsector_id:
+        raise UploadValidationError("Subsector ID is required.")
     if year is None:
         raise UploadValidationError(
             "Year is required and must be a whole year between 1901 and 2100."
         )
 
+    try:
+        sector_id = int(raw_sector_id)
+        subsector_id = int(raw_subsector_id)
+    except (TypeError, ValueError):
+        raise UploadValidationError("Sector and subsector IDs must be integers.") from None
+
+    try:
+        sector_category = SectorRiskCategory.objects.get(pk=sector_id)
+    except SectorRiskCategory.DoesNotExist:
+        raise UploadValidationError("The selected sector ID does not exist.") from None
+
+    try:
+        subsector_category = SectorRiskCategory.objects.get(pk=subsector_id)
+    except SectorRiskCategory.DoesNotExist:
+        raise UploadValidationError("The selected subsector ID does not exist.") from None
+
+    parent_id = subsector_category.parent_id
+    visited_ids = {subsector_category.pk}
+    belongs_to_sector = False
+    while parent_id is not None:
+        if parent_id == sector_category.pk:
+            belongs_to_sector = True
+            break
+        if parent_id in visited_ids:
+            break
+        visited_ids.add(parent_id)
+        try:
+            parent_id = SectorRiskCategory.objects.get(pk=parent_id).parent_id
+        except SectorRiskCategory.DoesNotExist:
+            break
+
+    if not belongs_to_sector:
+        raise UploadValidationError(
+            "The selected subsector does not belong to the selected sector."
+        )
+    if(year>2024):
+        scenario = post_str(post, "scenario", "future")
+    else:
+        scenario = post_str(post, "scenario", "historical")
+
     return {
         "tif_file": tif_file,
         "original_name": original_name,
         "ext": ext,
-        "sector": sector,
-        "subsector": subsector,
+        "sector": str(sector_category.pk),
+        "subsector": str(subsector_category.pk),
         "year": year,
-        "scenario": post_str(post, "scenario"),
+        "scenario": scenario,
         "hazard": clean_code(post.get("hazard"), DEFAULT_HAZARD_CODE),
         "temporal_resolution": post_str(
             post, "temporal_resolution", DEFAULT_TEMPORAL_RESOLUTION
         ),
         "scale_factor": parse_scale_factor(post.get("scale_factor")),
-        "sector_name_ar": post_str(post, "sector_name_ar", sector),
-        "sector_name_en": post_str(post, "sector_name_en", sector),
-        "subsector_name_ar": post_str(post, "subsector_name_ar", subsector),
-        "subsector_name_en": post_str(post, "subsector_name_en", subsector),
+        "sector_name_ar": sector_category.name_ar,
+        "sector_name_en": sector_category.name_en,
+        "subsector_name_ar": subsector_category.name_ar,
+        "subsector_name_en": subsector_category.name_en,
         "hazard_name_ar": post_str(post, "hazard_name_ar", DEFAULT_HAZARD_NAME_AR),
         "hazard_name_en": post_str(post, "hazard_name_en", DEFAULT_HAZARD_NAME_EN),
     }
@@ -174,6 +215,28 @@ def parse_layer_filters(request, include_active=False):
                 raise ValueError("is_active must be a boolean") from None
 
         filters[field] = normalized
+
+    for param, field in (
+        ("sector_id", "sector_code"),
+        ("subsector_id", "subsector_code"),
+    ):
+        raw_id = request.query_params.get(param)
+        if raw_id is None or not raw_id.strip():
+            continue
+        try:
+            category_id = int(raw_id)
+        except ValueError:
+            raise ValueError(f"{param} must be an integer") from None
+        if category_id < 1:
+            raise ValueError(f"{param} must be a positive integer")
+
+        try:
+            category = SectorRiskCategory.objects.get(pk=category_id)
+        except SectorRiskCategory.DoesNotExist:
+            raise ValueError(f"{param} does not match an existing sector") from None
+
+        # Older layers store category codes, while uploads may store category IDs.
+        filters[f"{field}__in"] = sorted({str(category.pk), category.code})
 
     return filters
 

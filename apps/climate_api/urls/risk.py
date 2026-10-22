@@ -3,6 +3,7 @@
 from django.urls import path
 from apps.climate_api.api.risk import actions as views_risk_raster_actions
 from apps.climate_api.api.risk import catalog
+from apps.climate_api.api.risk import sectors
 from apps.climate_api.api.risk import upload
 
 urlpatterns = [
@@ -16,6 +17,12 @@ urlpatterns = [
     # path("risk-rasters/catalog/", catalog.risk_raster_catalog),
 
     path("risk-rasters/upload/", upload.upload_risk_raster),
+
+    path("sectors/<int:sector_id>/children/", sectors.sector_children, name="sector-children"),
+    path("sectors/roots", sectors.root_sectors, name="sector-roots"),
+
+    path("sectors/active", sectors.risk_Active_Sectors, name="sector-active"),
+    path("years/active/<int:sector_code>", catalog.risk_available_years, name="years-active"),
 
 ] 
 
