@@ -5,7 +5,7 @@ from django.db.models import Count
 from django.http import HttpResponse, JsonResponse
 from rest_framework.decorators import api_view
 
-from apps.climate_api.models.risk import RiskGeotiffLayer
+from apps.climate_api.models.risk import RiskGeotiffLayer ,SectorRiskCategory
 from apps.climate_api.utils.helpers import auth_user, json_error
 from apps.climate_api.utils.risk.risk_helpers import (
     resolve_managed_raster_path,
@@ -17,6 +17,12 @@ from apps.climate_api.utils.risk.risk_validation import (
     parse_layer_filters,
     parse_limit
 )
+from rest_framework.decorators import api_view
+from rest_framework.response import Response
+from django.shortcuts import get_object_or_404
+from rest_framework import serializers
+
+
 
 
 LAYER_FILTERS = (
@@ -44,6 +50,7 @@ def parse_bool(value, default=False):
     if value is None:
         return default
     return str(value).strip().lower() in TRUTHY
+
 
 
 @api_view(["GET"])
@@ -180,31 +187,21 @@ def risk_raster_preview_png(request, layer_id):
             "Could not build risk raster preview.", status=500, layer_id=layer.id
         )
 
-# @api_view(["GET"])
-# def risk_raster_catalog(request):
-#     # ok, error = auth_user(request)
-#     # if not ok:
-#     #     return error
 
-#     qs = RiskGeotiffLayer.objects.annotate(
-#         governorate_summary_count=Count("governorate_summaries")
-#     ).order_by("-updated_at", "-id")
+@api_view(["GET"])
+def risk_available_years(request ,sector_code=None):
+    """List all years for which at least one active layer exists."""
+    qs = RiskGeotiffLayer.objects.filter(is_active=True)
+    if sector_code:
+        qs = qs.filter(subsector_code=sector_code)
 
-#     try:
-#         filters = parse_layer_filters(request, include_active=True)
-#         limit = parse_limit(request, default=500, maximum=1000)
-#     except ValueError as exc:
-#         return json_error(str(exc))
+    years = (
+        qs.values_list("year" , flat=True)
+        .distinct()
+        .order_by("year")
+    )
+    return JsonResponse(
+        {"ok": True, "years": list(years)},
+        json_dumps_params={"ensure_ascii": False},
+    )
 
-#     qs = qs.filter(**filters)
-
-#     return JsonResponse(
-#         list_layers_payload(
-#             qs,
-#             limit,
-#             catalog_layer_to_dict,
-#             db_engine=settings.DATABASES["default"]["ENGINE"].split(".")[-1],
-#             db_name=settings.DATABASES["default"]["NAME"],
-#         ),
-#         json_dumps_params={"ensure_ascii": False},
-#     )

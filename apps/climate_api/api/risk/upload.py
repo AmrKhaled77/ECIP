@@ -90,6 +90,7 @@ def upload_risk_raster(request):
         "temporal_resolution": form["temporal_resolution"],
         "source_file_name": form["original_name"],
         "is_active":True,
+        "scenario": form["scenario"],
         "raster_file_path": raster_rel_path,
         "preview_url":"",  
         "value_scale": scale_factor,
