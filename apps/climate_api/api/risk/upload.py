@@ -135,8 +135,7 @@ def upload_risk_raster(request):
         {
             "ok": True,
             "message": (
-                "Risk raster uploaded and stored in PostgreSQL / ecip_db "
-                "without publishing it on the map."
+                "Risk raster uploaded and  it on the map."
             ),
             "phase": 2,
             "status": "stored_not_published",
