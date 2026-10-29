@@ -1,22 +1,30 @@
 """Future scenarios: future-scenarios/, future-climate-observations/"""
-from django.db.models import Count
 from rest_framework.decorators import api_view
 from rest_framework.response import Response
 
 
 from apps.climate_api.models import FutureClimateObservation
+from apps.climate_api.services.climate_cascade import (
+    CascadeSelectionError, climate_cascade_options,
+)
 
 
 @api_view(["GET"])
 def future_scenarios_list(request):
-    rows = (
-        FutureClimateObservation.objects
-        .values("scenario_family", "scenario", "model_name", "temporal_resolution")
-        .annotate(count=Count("id"))
-        .order_by("scenario_family", "scenario", "model_name", "temporal_resolution")
-    )
+    """Dynamic, catalog-backed cascade selectors for future climate coverage."""
+    try:
+        return Response(climate_cascade_options(request.query_params))
+    except CascadeSelectionError as exc:
+        return Response({"error": exc.payload}, status=400)
 
-    return Response(list(rows))
+
+@api_view(["GET"])
+def climate_map_filters(request):
+    """Catalog-backed filters shared by historical, future, and heat maps."""
+    try:
+        return Response(climate_cascade_options(request.query_params))
+    except CascadeSelectionError as exc:
+        return Response({"error": exc.payload}, status=400)
 
 
 @api_view(["GET"])

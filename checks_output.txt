@@ -1,0 +1,72 @@
+Timing is on.
+=== C1. models, years and gaps per variable/scenario/resolution ===
+ code | scenario | temporal_resolution | models | y_min | y_max | n_years | missing_years 
+------+----------+---------------------+--------+-------+-------+---------+---------------
+ cld  | SSP1-2.6 | monthly             |      1 |  2025 |  2100 |      76 |             0
+ cld  | SSP2-4.5 | monthly             |      1 |  2025 |  2100 |      76 |             0
+ cld  | SSP5-8.5 | monthly             |      1 |  2025 |  2100 |      76 |             0
+ dtr  | SSP1-2.6 | monthly             |      1 |  2025 |  2100 |      76 |             0
+ dtr  | SSP2-4.5 | monthly             |      1 |  2025 |  2100 |      76 |             0
+ dtr  | SSP5-8.5 | monthly             |      1 |  2025 |  2100 |      76 |             0
+ frs  | SSP1-2.6 | monthly             |      1 |  2025 |  2100 |      76 |             0
+ frs  | SSP2-4.5 | monthly             |      1 |  2025 |  2100 |      76 |             0
+ frs  | SSP5-8.5 | monthly             |      1 |  2025 |  2100 |      76 |             0
+ pet  | SSP1-2.6 | monthly             |      1 |  2025 |  2100 |      76 |             0
+ pet  | SSP2-4.5 | monthly             |      1 |  2025 |  2100 |      76 |             0
+ pet  | SSP5-8.5 | monthly             |      1 |  2025 |  2093 |      69 |             0
+ pre  | SSP1-2.6 | daily               |      1 |  2025 |  2100 |      76 |             0
+ pre  | SSP1-2.6 | hourly              |      1 |  2025 |  2100 |      76 |             0
+ pre  | SSP1-2.6 | monthly             |      1 |  2025 |  2100 |      76 |             0
+ pre  | SSP2-4.5 | daily               |      1 |  2025 |  2100 |      76 |             0
+ pre  | SSP2-4.5 | hourly              |      1 |  2025 |  2100 |      76 |             0
+ pre  | SSP2-4.5 | monthly             |      1 |  2024 |  2100 |      77 |             0
+ pre  | SSP5-8.5 | daily               |      1 |  2025 |  2100 |      76 |             0
+ pre  | SSP5-8.5 | hourly              |      1 |  2025 |  2100 |      76 |             0
+ pre  | SSP5-8.5 | monthly             |      1 |  2025 |  2100 |      76 |             0
+ rh   | SSP1-2.6 | daily               |      1 |  2025 |  2100 |      76 |             0
+ rh   | SSP1-2.6 | monthly             |      1 |  2025 |  2100 |      76 |             0
+ rh   | SSP2-4.5 | daily               |      1 |  2025 |  2100 |      76 |             0
+ rh   | SSP2-4.5 | monthly             |      1 |  2025 |  2100 |      76 |             0
+ rh   | SSP5-8.5 | daily               |      1 |  2025 |  2100 |      76 |             0
+ rh   | SSP5-8.5 | monthly             |      1 |  2025 |  2100 |      76 |             0
+ tmn  | SSP1-2.6 | daily               |      1 |  2025 |  2100 |      76 |             0
+ tmn  | SSP1-2.6 | monthly             |      1 |  2025 |  2100 |      76 |             0
+ tmn  | SSP2-4.5 | daily               |      1 |  2025 |  2100 |      76 |             0
+ tmn  | SSP2-4.5 | monthly             |      1 |  2024 |  2100 |      77 |             0
+ tmn  | SSP5-8.5 | daily               |      1 |  2025 |  2100 |      76 |             0
+ tmn  | SSP5-8.5 | monthly             |      1 |  2025 |  2100 |      76 |             0
+ tmp  | SSP1-2.6 | daily               |      1 |  2025 |  2100 |      76 |             0
+ tmp  | SSP1-2.6 | monthly             |      1 |  2025 |  2100 |      76 |             0
+ tmp  | SSP2-4.5 | daily               |      1 |  2025 |  2100 |      76 |             0
+ tmp  | SSP2-4.5 | monthly             |      1 |  2024 |  2100 |      77 |             0
+ tmp  | SSP5-8.5 | daily               |      1 |  2025 |  2100 |      76 |             0
+ tmp  | SSP5-8.5 | monthly             |      1 |  2025 |  2100 |      76 |             0
+ tmx  | SSP1-2.6 | daily               |      1 |  2025 |  2100 |      76 |             0
+ tmx  | SSP1-2.6 | monthly             |      1 |  2025 |  2100 |      76 |             0
+ tmx  | SSP2-4.5 | daily               |      1 |  2025 |  2100 |      76 |             0
+ tmx  | SSP2-4.5 | hourly              |      1 |  2025 |  2030 |       6 |             0
+ tmx  | SSP2-4.5 | monthly             |      1 |  2024 |  2100 |      77 |             0
+ tmx  | SSP5-8.5 | daily               |      1 |  2025 |  2100 |      76 |             0
+ tmx  | SSP5-8.5 | monthly             |      1 |  2025 |  2100 |      76 |             0
+ vap  | SSP1-2.6 | monthly             |      1 |  2025 |  2100 |      76 |             0
+ vap  | SSP2-4.5 | monthly             |      1 |  2025 |  2100 |      76 |             0
+ vap  | SSP5-8.5 | monthly             |      1 |  2025 |  2093 |      69 |             0
+ wet  | SSP1-2.6 | monthly             |      1 |  2025 |  2100 |      76 |             0
+ wet  | SSP2-4.5 | monthly             |      1 |  2025 |  2100 |      76 |             0
+ wet  | SSP5-8.5 | monthly             |      1 |  2025 |  2100 |      76 |             0
+ ws   | SSP1-2.6 | daily               |      1 |  2025 |  2100 |      76 |             0
+ ws   | SSP1-2.6 | monthly             |      1 |  2025 |  2100 |      76 |             0
+ ws   | SSP2-4.5 | daily               |      1 |  2025 |  2100 |      76 |             0
+ ws   | SSP2-4.5 | monthly             |      1 |  2025 |  2100 |      76 |             0
+ ws   | SSP5-8.5 | daily               |      1 |  2025 |  2100 |      76 |             0
+ ws   | SSP5-8.5 | monthly             |      1 |  2025 |  2100 |      76 |             0
+(58 rows)
+
+Time: 168.805 ms
+=== C2. Feb 29 check (both columns must be 0) ===
+ feb29_in_non_leap | leap_missing_feb29 
+-------------------+--------------------
+                 0 |                  0
+(1 row)
+
+Time: 9.483 ms

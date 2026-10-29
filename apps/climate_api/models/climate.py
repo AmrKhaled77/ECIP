@@ -85,3 +85,71 @@ class FutureClimateObservation(models.Model):
 
     def __str__(self):
         return f"{self.geography_code} - {self.scenario} ({self.year}): {self.value}"
+
+
+class FutureClimateAvailability(models.Model):
+    """One available future series per calendar month, including sub-monthly day masks."""
+    variable_id = models.IntegerField()
+    geography_type = models.CharField(max_length=30)
+    scenario_family = models.CharField(max_length=20)
+    scenario = models.CharField(max_length=40)
+    model_name = models.CharField(max_length=120)
+    ensemble_member = models.CharField(max_length=80)
+    temporal_resolution = models.CharField(max_length=20)
+    year = models.SmallIntegerField()
+    month = models.SmallIntegerField()
+    geography_count = models.PositiveIntegerField()
+    row_count = models.BigIntegerField()
+    days_mask = models.BigIntegerField(blank=True, null=True)
+    refreshed_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = 'climate_api_future_availability_catalog'
+        constraints = [
+            models.UniqueConstraint(fields=(
+                'variable_id', 'geography_type', 'scenario_family', 'scenario',
+                'model_name', 'ensemble_member', 'temporal_resolution', 'year', 'month',
+            ), name='future_avail_natural_key'),
+            models.CheckConstraint(condition=models.Q(month__gte=1, month__lte=12), name='future_avail_month_valid'),
+            models.CheckConstraint(condition=models.Q(year__gte=1, year__lte=9999), name='future_avail_year_valid'),
+            models.CheckConstraint(condition=models.Q(row_count__gte=0), name='future_avail_rows_nonnegative'),
+            models.CheckConstraint(condition=models.Q(geography_count__gte=0), name='future_avail_geos_nonnegative'),
+            models.CheckConstraint(condition=(
+                models.Q(temporal_resolution='monthly', days_mask__isnull=True) |
+                (models.Q(temporal_resolution__in=('daily', 'hourly')) & models.Q(days_mask__isnull=False))
+            ), name='future_avail_mask_matches_resolution'),
+        ]
+        indexes = [
+            models.Index(fields=('variable_id', 'scenario', 'temporal_resolution', 'year'), name='future_avail_lookup_idx'),
+            models.Index(fields=('scenario_family', 'model_name', 'temporal_resolution'), name='future_avail_series_idx'),
+        ]
+
+
+class HistoricalClimateAvailability(models.Model):
+    """Monthly coverage for governorate and protected-area historical observations."""
+    DATASET_GOVERNORATE = 'governorate'
+    DATASET_PROTECTED_AREA = 'protected_area'
+    dataset = models.CharField(max_length=20)
+    variable_id = models.IntegerField()
+    source = models.CharField(max_length=120)
+    data_mode = models.CharField(max_length=50, default='')
+    year = models.SmallIntegerField()
+    month = models.SmallIntegerField()
+    geography_count = models.PositiveIntegerField()
+    row_count = models.BigIntegerField()
+    refreshed_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = 'climate_api_historical_availability_catalog'
+        constraints = [
+            models.UniqueConstraint(fields=('dataset', 'variable_id', 'source', 'data_mode', 'year', 'month'), name='historical_avail_natural_key'),
+            models.CheckConstraint(condition=models.Q(dataset__in=('governorate', 'protected_area')), name='historical_avail_dataset_valid'),
+            models.CheckConstraint(condition=models.Q(month__gte=1, month__lte=12), name='historical_avail_month_valid'),
+            models.CheckConstraint(condition=models.Q(year__gte=1, year__lte=9999), name='historical_avail_year_valid'),
+            models.CheckConstraint(condition=models.Q(row_count__gte=0), name='historical_avail_rows_nonnegative'),
+            models.CheckConstraint(condition=models.Q(geography_count__gte=0), name='historical_avail_geos_nonnegative'),
+        ]
+        indexes = [
+            models.Index(fields=('dataset', 'variable_id', 'year', 'month'), name='hist_avail_lookup_idx'),
+            models.Index(fields=('source', 'data_mode'), name='hist_avail_source_idx'),
+        ]

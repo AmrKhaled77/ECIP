@@ -1,0 +1,272 @@
+Timing is on.
+SET
+Time: 0.162 ms
+psql:G:/ecip_repuild/ECIP/apps/climate_api/sql/catalog_prototype.sql:10: NOTICE:  schema "catalog_proto" does not exist, skipping
+DROP SCHEMA
+Time: 4.675 ms
+CREATE SCHEMA
+Time: 6.228 ms
+CREATE TABLE
+Time: 25.405 ms
+--- build: monthly ---
+INSERT 0 32712
+Time: 6310.550 ms (00:06.311)
+--- build: daily ---
+INSERT 0 16416
+Time: 224491.422 ms (03:44.491)
+--- build: hourly (largest slice, ~55M rows) ---
+INSERT 0 2808
+Time: 734076.118 ms (12:14.076)
+CREATE TABLE
+Time: 10.904 ms
+--- build: historical governorate ---
+INSERT 0 15960
+Time: 2997.963 ms (00:02.998)
+--- build: historical protected areas ---
+INSERT 0 14880
+Time: 1983.430 ms (00:01.983)
+ANALYZE
+Time: 168.179 ms
+ANALYZE
+Time: 74.636 ms
+=== M1. Row counts and sizes ===
+           tbl           | n_rows | total_size 
+-------------------------+--------+------------
+ future_availability     |  51936 | 14 MB
+ historical_availability |  30840 | 5760 kB
+(2 rows)
+
+Time: 12.307 ms
+=== M2. AUDIT: total rows must equal 69,754,932 ===
+ total_rows | matches_batch1 
+------------+----------------
+   69754932 | t
+(1 row)
+
+Time: 17.568 ms
+=== M3. AUDIT: every series has 27 geographies in every row ===
+ geography_count | count 
+-----------------+-------
+              27 | 51936
+(1 row)
+
+Time: 18.944 ms
+=== M4. AUDIT: sub-monthly row_count = days x 24(hourly) or x 1(daily) x geographies ===
+ temporal_resolution | n_rows | mismatches 
+---------------------+--------+------------
+ hourly              |   2808 |          0
+ daily               |  16416 |          0
+(2 rows)
+
+Time: 28.761 ms
+=== M5. AUDIT: monthly rows have NULL days_mask, sub-monthly have non-NULL ===
+ temporal_resolution | null_mask | non_null_mask 
+---------------------+-----------+---------------
+ monthly             |     32712 |             0
+ hourly              |         0 |          2808
+ daily               |         0 |         16416
+(3 rows)
+
+Time: 32.734 ms
+=== M6. AUDIT: historical totals (expect 430,920 gov + 297,600 protected) ===
+    dataset     |  sum   
+----------------+--------
+ governorate    | 430920
+ protected_area | 297600
+(2 rows)
+
+Time: 20.751 ms
+=== Q1. Variables available in Future mode ===
+                                                                      QUERY PLAN                                                                      
+------------------------------------------------------------------------------------------------------------------------------------------------------
+ Sort  (cost=1609.64..1609.67 rows=13 width=118) (actual time=37.541..37.544 rows=12.00 loops=1)
+   Sort Key: v.code
+   Sort Method: quicksort  Memory: 25kB
+   Buffers: shared hit=778 read=1
+   ->  HashAggregate  (cost=1609.27..1609.40 rows=13 width=118) (actual time=37.505..37.509 rows=12.00 loops=1)
+         Group Key: v.code
+         Batches: 1  Memory Usage: 32kB
+         Buffers: shared hit=778 read=1
+         ->  Hash Join  (cost=1.29..1479.43 rows=51936 width=118) (actual time=0.137..22.118 rows=51936.00 loops=1)
+               Hash Cond: (a.variable_id = v.id)
+               Buffers: shared hit=778 read=1
+               ->  Seq Scan on future_availability a  (cost=0.00..1297.36 rows=51936 width=4) (actual time=0.019..4.528 rows=51936.00 loops=1)
+                     Buffers: shared hit=778
+               ->  Hash  (cost=1.13..1.13 rows=13 width=126) (actual time=0.102..0.103 rows=13.00 loops=1)
+                     Buckets: 1024  Batches: 1  Memory Usage: 9kB
+                     Buffers: shared read=1
+                     ->  Seq Scan on climate_api_climatevariable v  (cost=0.00..1.13 rows=13 width=126) (actual time=0.087..0.089 rows=13.00 loops=1)
+                           Buffers: shared read=1
+ Planning:
+   Buffers: shared hit=92 read=6
+ Planning Time: 2.710 ms
+ Execution Time: 37.592 ms
+(22 rows)
+
+Time: 42.751 ms
+=== Q2. Resolutions for tmx ===
+                                                                                  QUERY PLAN                                                                                  
+------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ HashAggregate  (cost=654.36..654.39 rows=3 width=7) (actual time=12.969..12.971 rows=3.00 loops=1)
+   Group Key: a.temporal_resolution
+   Batches: 1  Memory Usage: 32kB
+   Buffers: shared hit=77 read=46
+   ->  Nested Loop  (cost=0.41..644.38 rows=3995 width=7) (actual time=0.124..11.815 rows=5556.00 loops=1)
+         Buffers: shared hit=77 read=46
+         ->  Seq Scan on climate_api_climatevariable v  (cost=0.00..1.16 rows=1 width=8) (actual time=0.015..0.019 rows=1.00 loops=1)
+               Filter: ((code)::text = 'tmx'::text)
+               Rows Removed by Filter: 12
+               Buffers: shared hit=1
+         ->  Index Only Scan using future_availability_pkey on future_availability a  (cost=0.41..599.93 rows=4328 width=11) (actual time=0.107..11.324 rows=5556.00 loops=1)
+               Index Cond: (variable_id = v.id)
+               Heap Fetches: 72
+               Index Searches: 1
+               Buffers: shared hit=76 read=46
+ Planning Time: 0.208 ms
+ Execution Time: 13.006 ms
+(17 rows)
+
+Time: 13.630 ms
+=== Q3. Scenarios for tmx / hourly ===
+                                                                                QUERY PLAN                                                                                
+--------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ HashAggregate  (cost=465.22..465.25 rows=3 width=9) (actual time=0.216..0.217 rows=1.00 loops=1)
+   Group Key: a.scenario
+   Batches: 1  Memory Usage: 32kB
+   Buffers: shared hit=31
+   ->  Nested Loop  (cost=0.41..464.66 rows=223 width=9) (actual time=0.125..0.197 rows=72.00 loops=1)
+         Buffers: shared hit=31
+         ->  Seq Scan on climate_api_climatevariable v  (cost=0.00..1.16 rows=1 width=8) (actual time=0.015..0.018 rows=1.00 loops=1)
+               Filter: ((code)::text = 'tmx'::text)
+               Rows Removed by Filter: 12
+               Buffers: shared hit=1
+         ->  Index Only Scan using future_availability_pkey on future_availability a  (cost=0.41..461.08 rows=242 width=13) (actual time=0.108..0.171 rows=72.00 loops=1)
+               Index Cond: ((variable_id = v.id) AND (temporal_resolution = 'hourly'::text))
+               Heap Fetches: 72
+               Index Searches: 7
+               Buffers: shared hit=30
+ Planning Time: 0.219 ms
+ Execution Time: 0.252 ms
+(17 rows)
+
+Time: 1.013 ms
+=== Q4. Years for tmp / monthly / SSP2-4.5 ===
+                                                                                   QUERY PLAN                                                                                   
+--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ Sort  (cost=265.71..265.90 rows=77 width=2) (actual time=8.787..8.792 rows=77.00 loops=1)
+   Sort Key: a.year
+   Sort Method: quicksort  Memory: 25kB
+   Buffers: shared hit=18 read=16
+   ->  HashAggregate  (cost=262.53..263.30 rows=77 width=2) (actual time=8.763..8.773 rows=77.00 loops=1)
+         Group Key: a.year
+         Batches: 1  Memory Usage: 32kB
+         Buffers: shared hit=18 read=16
+         ->  Nested Loop  (cost=0.41..260.44 rows=835 width=2) (actual time=0.071..8.566 rows=924.00 loops=1)
+               Buffers: shared hit=18 read=16
+               ->  Seq Scan on climate_api_climatevariable v  (cost=0.00..1.16 rows=1 width=8) (actual time=0.012..0.016 rows=1.00 loops=1)
+                     Filter: ((code)::text = 'tmp'::text)
+                     Rows Removed by Filter: 12
+                     Buffers: shared hit=1
+               ->  Index Only Scan using future_availability_pkey on future_availability a  (cost=0.41..250.24 rows=904 width=6) (actual time=0.058..8.460 rows=924.00 loops=1)
+                     Index Cond: ((variable_id = v.id) AND (scenario = 'SSP2-4.5'::text) AND (temporal_resolution = 'monthly'::text))
+                     Heap Fetches: 0
+                     Index Searches: 4
+                     Buffers: shared hit=17 read=16
+ Planning:
+   Buffers: shared hit=8
+ Planning Time: 0.202 ms
+ Execution Time: 8.828 ms
+(23 rows)
+
+Time: 9.553 ms
+=== Q5. Months for tmp / monthly / SSP2-4.5 / 2050 ===
+                                                                               QUERY PLAN                                                                               
+------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ Sort  (cost=111.91..111.94 rows=11 width=2) (actual time=0.108..0.109 rows=12.00 loops=1)
+   Sort Key: a.month
+   Sort Method: quicksort  Memory: 25kB
+   Buffers: shared hit=20
+   ->  Nested Loop  (cost=0.41..111.72 rows=11 width=2) (actual time=0.082..0.103 rows=12.00 loops=1)
+         Buffers: shared hit=20
+         ->  Seq Scan on climate_api_climatevariable v  (cost=0.00..1.16 rows=1 width=8) (actual time=0.014..0.017 rows=1.00 loops=1)
+               Filter: ((code)::text = 'tmp'::text)
+               Rows Removed by Filter: 12
+               Buffers: shared hit=1
+         ->  Index Only Scan using future_availability_pkey on future_availability a  (cost=0.41..110.44 rows=12 width=6) (actual time=0.066..0.082 rows=12.00 loops=1)
+               Index Cond: ((variable_id = v.id) AND (scenario = 'SSP2-4.5'::text) AND (temporal_resolution = 'monthly'::text) AND (year = 2050))
+               Heap Fetches: 0
+               Index Searches: 5
+               Buffers: shared hit=19
+ Planning:
+   Buffers: shared hit=8
+ Planning Time: 0.253 ms
+ Execution Time: 0.135 ms
+(19 rows)
+
+Time: 0.836 ms
+=== Q6. Days for pre / hourly / SSP2-4.5 / 2050 / month 2 ===
+                                                                               QUERY PLAN                                                                               
+------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ Sort  (cost=112.51..112.51 rows=1 width=4) (actual time=0.377..0.380 rows=28.00 loops=1)
+   Sort Key: d.d
+   Sort Method: quicksort  Memory: 25kB
+   Buffers: shared hit=17
+   ->  Nested Loop  (cost=0.42..112.50 rows=1 width=4) (actual time=0.337..0.372 rows=28.00 loops=1)
+         Join Filter: (((a.days_mask >> (d.d - 1)) & '1'::bigint) = 1)
+         Rows Removed by Join Filter: 3
+         Buffers: shared hit=17
+         ->  Nested Loop  (cost=0.41..111.56 rows=1 width=8) (actual time=0.067..0.096 rows=1.00 loops=1)
+               Buffers: shared hit=17
+               ->  Seq Scan on climate_api_climatevariable v  (cost=0.00..1.16 rows=1 width=8) (actual time=0.014..0.017 rows=1.00 loops=1)
+                     Filter: ((code)::text = 'pre'::text)
+                     Rows Removed by Filter: 12
+                     Buffers: shared hit=1
+               ->  Index Scan using future_availability_pkey on future_availability a  (cost=0.41..110.39 rows=1 width=12) (actual time=0.051..0.077 rows=1.00 loops=1)
+                     Index Cond: ((variable_id = v.id) AND (scenario = 'SSP2-4.5'::text) AND (temporal_resolution = 'hourly'::text) AND (year = 2050) AND (month = 2))
+                     Index Searches: 5
+                     Buffers: shared hit=16
+         ->  Function Scan on generate_series d  (cost=0.00..0.31 rows=31 width=4) (actual time=0.266..0.268 rows=31.00 loops=1)
+ Planning Time: 0.238 ms
+ Execution Time: 0.411 ms
+(21 rows)
+
+Time: 1.554 ms
+=== Q7. Historical: years for tmp / governorate ===
+                                                                           QUERY PLAN                                                                            
+-----------------------------------------------------------------------------------------------------------------------------------------------------------------
+ Sort  (cost=522.17..522.48 rows=125 width=2) (actual time=0.765..0.771 rows=124.00 loops=1)
+   Sort Key: h.year
+   Sort Method: quicksort  Memory: 25kB
+   Buffers: shared hit=36
+   ->  HashAggregate  (cost=516.57..517.82 rows=125 width=2) (actual time=0.732..0.748 rows=124.00 loops=1)
+         Group Key: h.year
+         Batches: 1  Memory Usage: 32kB
+         Buffers: shared hit=36
+         ->  Nested Loop  (cost=70.06..513.49 rows=1229 width=2) (actual time=0.151..0.480 rows=1488.00 loops=1)
+               Buffers: shared hit=36
+               ->  Seq Scan on climate_api_climatevariable v  (cost=0.00..1.16 rows=1 width=8) (actual time=0.012..0.014 rows=1.00 loops=1)
+                     Filter: ((code)::text = 'tmp'::text)
+                     Rows Removed by Filter: 12
+                     Buffers: shared hit=1
+               ->  Bitmap Heap Scan on historical_availability h  (cost=70.06..499.02 rows=1331 width=6) (actual time=0.137..0.289 rows=1488.00 loops=1)
+                     Recheck Cond: ((dataset = 'governorate'::text) AND (variable_id = v.id))
+                     Heap Blocks: exact=19
+                     Buffers: shared hit=35
+                     ->  Bitmap Index Scan on historical_availability_pkey  (cost=0.00..69.72 rows=1331 width=0) (actual time=0.120..0.120 rows=1488.00 loops=1)
+                           Index Cond: ((dataset = 'governorate'::text) AND (variable_id = v.id))
+                           Index Searches: 1
+                           Buffers: shared hit=16
+ Planning:
+   Buffers: shared hit=6
+ Planning Time: 0.209 ms
+ Execution Time: 0.806 ms
+(26 rows)
+
+Time: 1.337 ms
+=== P1. Payload size: JSON of all years for tmp/monthly (bytes) ===
+ payload_bytes 
+---------------
+           462
+(1 row)
+
+Time: 10.135 ms

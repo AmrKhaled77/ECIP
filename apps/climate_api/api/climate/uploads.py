@@ -22,6 +22,10 @@ from apps.climate_api.models import (  # عدّل اسم الـ app لو مخت�
     FutureClimateObservation,
     Governorate,
 )
+from apps.climate_api.services.availability_catalog import (
+    refresh_future_series,
+    refresh_historical_scope,
+)
 from .netcdf_core import (  # لو مش جوه package خليها: from netcdf_core import
     build_converter,
     candidate_variables,
@@ -361,6 +365,21 @@ def _import_one(filename, data, governorates, vars_by_param, vars_by_code, now):
                 missing = [g.code for g, s in zip(govs, seen) if not s]
                 if missing:
                     no_data[cv.code] = missing
+
+                # Catalog changes commit or roll back with this file's source rows.
+                # Refresh all months for the touched year(s), so replacement deletes
+                # and sparse/empty file periods remove stale availability safely.
+                if target == "future":
+                    refresh_future_series(
+                        variable_id=cv.id, geography_type="governorate",
+                        scenario_family=family, scenario=scenario, model_name=model_name,
+                        ensemble_member=member, temporal_resolution=resolution, years=years,
+                    )
+                else:
+                    refresh_historical_scope(
+                        dataset="governorate", variable_id=cv.id, source=source,
+                        data_mode=data_mode, years=years,
+                    )
 
     if data.get("delete_after"):
         upload_storage.delete(filename)
