@@ -10,8 +10,8 @@ from apps.climate_api.api.governorate_profile.governorate_profiles import (
 )
 
 urlpatterns = [
-    path("governorate-profile/reference/", governorate_profile_reference, name="governorate-profile-reference"),
-    path("governorate-profile/", governorate_profile, name="governorate-profile"),
-    path("governorate-profile/export/csv/", governorate_profile_csv, name="governorate-profile-csv"),
-    path("governorate-profile/export/excel/", governorate_profile_excel, name="governorate-profile-excel"),
+    path("profiles/governorate-v2/reference/", governorate_profile_reference, name="governorate-profile-reference"),
+    path("profiles/governorate-v2/", governorate_profile, name="governorate-profile"),
+    path("profiles/governorate-v2.csv/", governorate_profile_csv, name="governorate-profile-csv"),
+    path("profiles/governorate-v2.xlsx/", governorate_profile_excel, name="governorate-profile-excel"),
 ]

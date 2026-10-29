@@ -164,17 +164,18 @@ def governorate_profile_csv(request):
     if error:
         return error
 
+    rows = _flat_export_rows(profile)
     output = StringIO()
-    fieldnames = sorted({key for row in _flat_export_rows(profile) for key in row})
+    output.write("\ufeff")  # UTF-8 BOM at start for correct Arabic display in Excel
+    fieldnames = sorted({key for row in rows for key in row})
     writer = csv.DictWriter(output, fieldnames=fieldnames, extrasaction="ignore")
     writer.writeheader()
-    writer.writerows(_flat_export_rows(profile))
+    writer.writerows(rows)
 
     response = HttpResponse(
         output.getvalue(),
         content_type="text/csv; charset=utf-8",
     )
-    response.write("\ufeff")
     response["Content-Disposition"] = (
         f'attachment; filename="governorate-profile-{profile["governorate"]["code"]}.csv"'
     )

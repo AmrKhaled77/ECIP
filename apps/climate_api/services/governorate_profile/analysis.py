@@ -9,14 +9,6 @@ from apps.climate_api.models import (
     FutureClimateObservation,
 )
 
-MONTHS = [
-    {"month": 1, "key": "jan"}, {"month": 2, "key": "feb"},
-    {"month": 3, "key": "mar"}, {"month": 4, "key": "apr"},
-    {"month": 5, "key": "may"}, {"month": 6, "key": "jun"},
-    {"month": 7, "key": "jul"}, {"month": 8, "key": "aug"},
-    {"month": 9, "key": "sep"}, {"month": 10, "key": "oct"},
-    {"month": 11, "key": "nov"}, {"month": 12, "key": "dec"},
-]
 SEASONS = {
     "DJF": (12, 1, 2),
     "MAM": (3, 4, 5),
