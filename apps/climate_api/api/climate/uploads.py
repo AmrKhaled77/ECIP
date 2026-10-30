@@ -2,6 +2,7 @@
 import logging
 import os
 import uuid
+from datetime import date
 from pathlib import Path as _Path
 
 import numpy as np
@@ -70,6 +71,7 @@ from .netcdf_core import (  # لو مش جوه package خليها: from netcdf_c
     detect_target,
     extract_metadata,
     extract_points,
+    infer_variable_name,
     nearest_points,
     time_info,
 )
@@ -77,7 +79,6 @@ from .netcdf_core import (  # لو مش جوه package خليها: from netcdf_c
 logger = logging.getLogger(__name__)
 
 UPLOAD_DIR = os.path.join(settings.BASE_DIR, "uploads")
-MAX_UPLOAD_SIZE = int(os.environ.get("ECIP_MAX_UPLOAD_SIZE", 25 * 1024 * 1024))
 BATCH_SIZE = 5000
 NETCDF_EXTENSIONS = {".nc", ".nc4", ".cdf"}
 
@@ -94,10 +95,6 @@ def _validate_uploaded_file(uploaded_file, allowed_extensions, allowed_magic=Non
     suffix = _Path(uploaded_file.name).suffix.lower()
     if suffix not in allowed_extensions:
         return f"Only {', '.join(sorted(allowed_extensions))} files are allowed."
-
-    if uploaded_file.size > MAX_UPLOAD_SIZE:
-        size_mb = MAX_UPLOAD_SIZE // (1024 * 1024)
-        return f"File is too large. Maximum allowed size is {size_mb} MB."
 
     if allowed_magic:
         header = uploaded_file.read(8)
@@ -171,6 +168,190 @@ def _as_list(v):
     return list(v) if isinstance(v, (list, tuple)) else [v]
 
 
+def _draft_row(target, resolution, governorate, variable, year, month, day, hour, value,
+               source, data_mode, family, scenario, model_name, member, unit,
+               method, data_quality):
+    """Return a database-shaped row for the import review table."""
+    if target == "historical":
+        return {
+            "governorate": governorate.code,
+            "variable": variable.code,
+            "year": year,
+            "month": month,
+            "value": value,
+            "source": source,
+            "data_mode": data_mode,
+        }
+    return {
+        "geography_type": "governorate",
+        "geography_code": governorate.code,
+        "geography_name_ar": governorate.name_ar,
+        "geography_name_en": governorate.name_en,
+        "geography_name_fr": governorate.name_fr,
+        "scenario_family": family,
+        "scenario": scenario,
+        "model_name": model_name,
+        "ensemble_member": member,
+        "temporal_resolution": resolution,
+        "year": year,
+        "month": month,
+        "day": day if resolution in ("daily", "hourly") else None,
+        "hour": hour if resolution == "hourly" else None,
+        "value": value,
+        "unit": unit,
+        "source": source,
+        "method": method,
+        "data_quality": data_quality,
+        "variable": variable.code,
+    }
+
+
+def _prepare_approved_rows(rows, target, resolution, planned_codes, governorates):
+    """Validate user-edited periods and values while retaining planned metadata."""
+    if not isinstance(rows, list):
+        raise ValueError("rows must be a list of reviewed rows")
+
+    expected = (
+        {"governorate", "variable", "year", "month", "value", "source", "data_mode"}
+        if target == "historical"
+        else {
+            "geography_type", "geography_code", "geography_name_ar", "geography_name_en",
+            "geography_name_fr", "scenario_family", "scenario", "model_name",
+            "ensemble_member", "temporal_resolution", "year", "month", "day", "hour",
+            "value", "unit", "source", "method", "data_quality", "variable",
+        }
+    )
+    prepared = []
+    for index, row in enumerate(rows, start=1):
+        if not isinstance(row, dict) or set(row) != expected:
+            raise ValueError(f"Reviewed row {index} has an invalid column set")
+
+        variable_code = row.get("variable")
+        governorate_code = row.get("governorate") if target == "historical" else row.get("geography_code")
+        if variable_code not in planned_codes:
+            raise ValueError(f"Reviewed row {index} has an unknown variable")
+        if governorate_code not in governorates:
+            raise ValueError(f"Reviewed row {index} has an unknown governorate")
+        if target == "future" and row.get("geography_type") != "governorate":
+            raise ValueError(f"Reviewed row {index} has an unsupported geography type")
+        if target == "future" and row.get("temporal_resolution") != resolution:
+            raise ValueError(f"Reviewed row {index} has an invalid temporal resolution")
+
+        try:
+            year = int(row["year"])
+            month = int(row["month"])
+            value = float(row["value"])
+            if isinstance(row["value"], bool):
+                raise ValueError
+            if isinstance(row["year"], bool) or year != row["year"]:
+                raise ValueError
+            if isinstance(row["month"], bool) or month != row["month"]:
+                raise ValueError
+            if not np.isfinite(value):
+                raise ValueError
+            if year < 1 or year > 2_147_483_647 or month < 1 or month > 12:
+                raise ValueError
+            day = row.get("day") if target == "future" else None
+            hour = row.get("hour") if target == "future" else None
+            if resolution in ("daily", "hourly"):
+                day = int(day)
+                if isinstance(row["day"], bool) or day != row["day"]:
+                    raise ValueError
+                date(year, month, day)
+            elif target == "future" and (day is not None or hour is not None):
+                raise ValueError
+            if resolution == "hourly":
+                hour = int(hour)
+                if isinstance(row["hour"], bool) or hour != row["hour"] or not 0 <= hour <= 23:
+                    raise ValueError
+            elif target == "future" and hour is not None:
+                raise ValueError
+        except (TypeError, ValueError, OverflowError):
+            raise ValueError(f"Reviewed row {index} has an invalid date or value")
+
+        prepared.append({
+            "variable": variable_code,
+            "governorate": governorate_code,
+            "year": year,
+            "month": month,
+            "day": day,
+            "hour": hour,
+            "value": value,
+        })
+    return prepared
+
+
+def _prepare_review_changes(row_edits, deleted_row_ids, target, resolution, planned_codes):
+    """Validate compact edits/removals keyed by their stable preview row IDs."""
+    if not isinstance(row_edits, list) or not isinstance(deleted_row_ids, list):
+        raise ValueError("row_edits and deleted_row_ids must be lists")
+
+    edits = {}
+    for edit in row_edits:
+        if not isinstance(edit, dict) or set(edit) != {"id", "variable", "changes"}:
+            raise ValueError("Each row edit must contain id, variable, and changes")
+        row_id = edit["id"]
+        variable = edit["variable"]
+        changes = edit["changes"]
+        if isinstance(row_id, bool) or not isinstance(row_id, int) or row_id < 1:
+            raise ValueError("Reviewed row IDs must be positive integers")
+        if row_id in edits:
+            raise ValueError(f"Reviewed row {row_id} has duplicate edits")
+        if not isinstance(variable, str) or variable not in planned_codes:
+            raise ValueError(f"Reviewed row {row_id} has an unknown variable")
+        if not isinstance(changes, dict) or not changes or not set(changes) <= {"year", "month", "day", "hour", "value"}:
+            raise ValueError(f"Reviewed row {row_id} has unsupported changes")
+        if "day" in changes and (target != "future" or resolution not in ("daily", "hourly")):
+            raise ValueError(f"Reviewed row {row_id} cannot change day at this resolution")
+        if "hour" in changes and (target != "future" or resolution != "hourly"):
+            raise ValueError(f"Reviewed row {row_id} cannot change hour at this resolution")
+        if any(isinstance(value, bool) or not isinstance(value, (int, float)) for value in changes.values()):
+            raise ValueError(f"Reviewed row {row_id} has a non-numeric change")
+        edits[row_id] = {"variable": variable, "changes": changes}
+
+    deleted = set()
+    for row_id in deleted_row_ids:
+        if isinstance(row_id, bool) or not isinstance(row_id, int) or row_id < 1:
+            raise ValueError("Deleted row IDs must be positive integers")
+        if row_id in deleted:
+            raise ValueError(f"Reviewed row {row_id} is listed for deletion more than once")
+        deleted.add(row_id)
+    if deleted.intersection(edits):
+        raise ValueError("A reviewed row cannot be both edited and deleted")
+    return edits, deleted
+
+
+def _validate_reviewed_period(row_id, year, month, day, hour, value, target, resolution):
+    try:
+        checked_year = int(year)
+        checked_month = int(month)
+        checked_value = float(value)
+        if isinstance(year, bool) or checked_year != year:
+            raise ValueError
+        if isinstance(month, bool) or checked_month != month:
+            raise ValueError
+        if isinstance(value, bool) or not np.isfinite(checked_value):
+            raise ValueError
+        if checked_year < 1 or checked_year > 2_147_483_647 or checked_month < 1 or checked_month > 12:
+            raise ValueError
+        if resolution in ("daily", "hourly"):
+            checked_day = int(day)
+            if isinstance(day, bool) or checked_day != day:
+                raise ValueError
+            date(checked_year, checked_month, checked_day)
+        else:
+            checked_day = None
+        if resolution == "hourly":
+            checked_hour = int(hour)
+            if isinstance(hour, bool) or checked_hour != hour or not 0 <= checked_hour <= 23:
+                raise ValueError
+        else:
+            checked_hour = None
+    except (TypeError, ValueError, OverflowError):
+        raise ValueError(f"Reviewed row {row_id} has an invalid date or value")
+    return checked_year, checked_month, checked_day, checked_hour, checked_value
+
+
 def _get_or_create_variable(spec, vars_by_code, vars_by_param, file_name, dry_run):
     """Existing variable with the same code is reused; otherwise create it (not in dry_run)."""
     existing = vars_by_code.get(spec["code"])
@@ -203,6 +384,8 @@ def _import_one(filename, data, governorates, vars_by_param, vars_by_code, now):
     path = upload_storage.path(filename)
     dry_run = bool(data.get("dry_run"))
     replace = data.get("replace", True)
+    approved_rows = data.get("rows") if "rows" in data else None
+    review_mode = "row_edits" in data or "deleted_row_ids" in data
 
     with xr.open_dataset(path) as ds:
         axes = detect_axes(ds)
@@ -214,13 +397,24 @@ def _import_one(filename, data, governorates, vars_by_param, vars_by_code, now):
         if target not in ("historical", "future"):
             raise ValueError("target must be 'historical' or 'future'")
 
-        resolution = data.get("resolution", "monthly")
-        if resolution not in ("monthly", "daily"):
-            raise ValueError("resolution must be 'monthly' or 'daily'")
+        resolution = data.get("resolution")
+        if not resolution or resolution == "auto":
+            if target == "future" and ti.kind == "subdaily":
+                resolution = "hourly"
+            elif target == "future" and ti.kind == "daily":
+                resolution = "daily"
+            else:
+                resolution = "monthly"
+        if resolution not in ("monthly", "daily", "hourly"):
+            raise ValueError("resolution must be 'monthly', 'daily' or 'hourly'")
         if resolution == "daily" and ti.kind == "monthly":
             raise ValueError("File is monthly; cannot produce daily rows")
         if resolution == "daily" and target == "historical":
             raise ValueError("ClimateObservation has no day column; use monthly for historical")
+        if resolution == "hourly" and target == "historical":
+            raise ValueError("ClimateObservation has no hour column; use monthly for historical")
+        if resolution == "hourly" and ti.kind != "subdaily":
+            raise ValueError("Hourly resolution requires subdaily time data")
 
         # ---------- metadata (body > file attrs > filename) ----------
         scenario = data.get("scenario") or meta["scenario"]
@@ -242,12 +436,13 @@ def _import_one(filename, data, governorates, vars_by_param, vars_by_code, now):
         matches, unmatched = [], []
         for name in candidate_variables(ds, axes):
             cv, created = None, False
+            parameter_name = infer_variable_name(name, ds[name].attrs)
             if name in var_map:
                 cv = vars_by_code.get(var_map[name])
             if cv is None:
-                cv = vars_by_param.get(name.lower())
+                cv = vars_by_param.get(parameter_name.lower())
             if cv is None and auto_create:
-                spec = describe_variable(name, ds[name].attrs)
+                spec = describe_variable(parameter_name, ds[name].attrs)
                 if allowed_codes and spec["code"] not in allowed_codes:
                     unmatched.append(name)
                     continue
@@ -305,37 +500,89 @@ def _import_one(filename, data, governorates, vars_by_param, vars_by_code, now):
             "warnings": warnings,
         }
         if dry_run:
-            report.update(status="dry_run", **base)
+            if data.get("include_rows"):
+                preview_rows = []
+                for name, cv, fn, agg, _src_unit, _created in plans:
+                    for periods, arr, _dropped in extract_points(
+                        ds, name, axes, ti, idx_arrays, resolution, agg, fn
+                    ):
+                        for pi, gi in np.argwhere(~np.isnan(arr)):
+                            y, m, d, h = periods[pi]
+                            preview_rows.append(_draft_row(
+                                target, resolution, govs[gi], cv, y, m, d, h,
+                                float(arr[pi, gi]), source, data_mode, family,
+                                scenario, model_name, member, cv.unit,
+                                data.get("method", "nearest-grid"),
+                                data.get("data_quality", "raw"),
+                            ))
+                report.update(
+                    status="dry_run", preview_rows=preview_rows,
+                    preview_row_count=len(preview_rows), **base,
+                )
+            else:
+                report.update(status="dry_run", **base)
             return report
+
+        prepared_rows = None
+        review_edits = None
+        deleted_row_ids = None
+        governorates_by_code = {g.code: g for g in govs}
+        if approved_rows is not None:
+            if review_mode:
+                raise ValueError("Send reviewed rows or compact review changes, not both")
+            prepared_rows = _prepare_approved_rows(
+                approved_rows, target, resolution,
+                {cv.code for _name, cv, *_rest in plans},
+                governorates_by_code,
+            )
+        elif review_mode:
+            review_edits, deleted_row_ids = _prepare_review_changes(
+                data.get("row_edits", []), data.get("deleted_row_ids", []),
+                target, resolution, {cv.code for _name, cv, *_rest in plans},
+            )
 
         # ---------- write ----------
         total, dropped_total = 0, 0
         no_data = {}
+        review_row_id = 0
         with transaction.atomic():
             for name, cv, fn, agg, _, _created in plans:
+                replace_years = set(years)
+                if prepared_rows is not None:
+                    replace_years.update(
+                        row["year"] for row in prepared_rows if row["variable"] == cv.code
+                    )
+                if review_edits is not None:
+                    replace_years.update(
+                        edit["changes"]["year"] for edit in review_edits.values()
+                        if edit["variable"] == cv.code and "year" in edit["changes"]
+                    )
                 if replace:
                     if target == "historical":
                         ClimateObservation.objects.filter(
                             variable=cv, source=source, data_mode=data_mode,
-                            year__in=years, governorate__in=govs,
+                            year__in=sorted(replace_years), governorate__in=govs,
                         ).delete()
                     else:
                         FutureClimateObservation.objects.filter(
                             variable=cv, geography_type="governorate", scenario=scenario,
                             model_name=model_name, ensemble_member=member,
-                            temporal_resolution=resolution, year__in=years,
+                            temporal_resolution=resolution, year__in=sorted(replace_years),
                         ).delete()
 
-                seen = np.zeros(len(govs), dtype=bool)
+                seen = set()
                 batch = []
-                for periods, arr, dropped in extract_points(
-                    ds, name, axes, ti, idx_arrays, resolution, agg, fn
-                ):
-                    dropped_total += dropped
-                    for pi, gi in np.argwhere(~np.isnan(arr)):
-                        y, m, d = periods[pi]
-                        gov, val = govs[gi], float(arr[pi, gi])
-                        seen[gi] = True
+                refresh_years = set(years)
+                if prepared_rows is not None:
+                    for row in prepared_rows:
+                        if row["variable"] != cv.code:
+                            continue
+                        gov = governorates_by_code[row["governorate"]]
+                        y, m, d, h, val = (
+                            row["year"], row["month"], row["day"], row["hour"], row["value"]
+                        )
+                        seen.add(gov.code)
+                        refresh_years.add(y)
                         if target == "historical":
                             batch.append(ClimateObservation(
                                 governorate=gov, variable=cv, year=y, month=m, value=val,
@@ -349,7 +596,8 @@ def _import_one(filename, data, governorates, vars_by_param, vars_by_code, now):
                                 scenario_family=family, scenario=scenario,
                                 model_name=model_name, ensemble_member=member,
                                 temporal_resolution=resolution, year=y, month=m,
-                                day=d if resolution == "daily" else None, hour=None,
+                                day=d if resolution in ("daily", "hourly") else None,
+                                hour=h if resolution == "hourly" else None,
                                 value=val, unit=cv.unit, source=source,
                                 method=data.get("method", "nearest-grid"),
                                 data_quality=data.get("data_quality", "raw"),
@@ -359,10 +607,59 @@ def _import_one(filename, data, governorates, vars_by_param, vars_by_code, now):
                             _flush(target, batch)
                             total += len(batch)
                             batch = []
+                else:
+                    for periods, arr, dropped in extract_points(
+                        ds, name, axes, ti, idx_arrays, resolution, agg, fn
+                    ):
+                        dropped_total += dropped
+                        for pi, gi in np.argwhere(~np.isnan(arr)):
+                            review_row_id += 1
+                            if deleted_row_ids is not None and review_row_id in deleted_row_ids:
+                                continue
+                            y, m, d, h = periods[pi]
+                            gov, val = govs[gi], float(arr[pi, gi])
+                            if review_edits is not None and review_row_id in review_edits:
+                                edit = review_edits[review_row_id]
+                                if edit["variable"] != cv.code:
+                                    raise ValueError(f"Reviewed row {review_row_id} does not match its variable")
+                                changes = edit["changes"]
+                                y, m, d, h, val = _validate_reviewed_period(
+                                    review_row_id,
+                                    changes.get("year", y), changes.get("month", m),
+                                    changes.get("day", d), changes.get("hour", h),
+                                    changes.get("value", val),
+                                    target, resolution,
+                                )
+                            seen.add(gov.code)
+                            if target == "historical":
+                                batch.append(ClimateObservation(
+                                    governorate=gov, variable=cv, year=y, month=m, value=val,
+                                    source=source, data_mode=data_mode, created_at=now,
+                                ))
+                            else:
+                                batch.append(FutureClimateObservation(
+                                    geography_type="governorate", geography_code=gov.code,
+                                    geography_name_ar=gov.name_ar, geography_name_en=gov.name_en,
+                                    geography_name_fr=gov.name_fr,
+                                    scenario_family=family, scenario=scenario,
+                                    model_name=model_name, ensemble_member=member,
+                                    temporal_resolution=resolution, year=y, month=m,
+                                    day=d if resolution in ("daily", "hourly") else None,
+                                    hour=h if resolution == "hourly" else None,
+                                    value=val, unit=cv.unit, source=source,
+                                    method=data.get("method", "nearest-grid"),
+                                    data_quality=data.get("data_quality", "raw"),
+                                    variable=cv, created_at=now,
+                                ))
+                            refresh_years.add(y)
+                            if len(batch) >= BATCH_SIZE:
+                                _flush(target, batch)
+                                total += len(batch)
+                                batch = []
                 if batch:
                     _flush(target, batch)
                     total += len(batch)
-                missing = [g.code for g, s in zip(govs, seen) if not s]
+                missing = [g.code for g in govs if g.code not in seen]
                 if missing:
                     no_data[cv.code] = missing
 
@@ -373,17 +670,29 @@ def _import_one(filename, data, governorates, vars_by_param, vars_by_code, now):
                     refresh_future_series(
                         variable_id=cv.id, geography_type="governorate",
                         scenario_family=family, scenario=scenario, model_name=model_name,
-                        ensemble_member=member, temporal_resolution=resolution, years=years,
+                        ensemble_member=member, temporal_resolution=resolution,
+                        years=sorted(refresh_years),
                     )
                 else:
                     refresh_historical_scope(
                         dataset="governorate", variable_id=cv.id, source=source,
-                        data_mode=data_mode, years=years,
+                        data_mode=data_mode, years=sorted(refresh_years),
                     )
+            if review_edits is not None:
+                max_requested_id = max([0, *review_edits.keys(), *deleted_row_ids])
+                if max_requested_id > review_row_id:
+                    raise ValueError(f"Reviewed row {max_requested_id} no longer exists in the file")
 
     if data.get("delete_after"):
         upload_storage.delete(filename)
 
+    if prepared_rows is not None:
+        base["years"] = sorted({row["year"] for row in prepared_rows})
+    elif review_edits is not None:
+        base["years"] = sorted({*years, *(
+            edit["changes"]["year"] for edit in review_edits.values()
+            if "year" in edit["changes"]
+        )})
     report.update(
         status="success", rows_processed=total,
         incomplete_periods_dropped=dropped_total,
@@ -402,7 +711,7 @@ def import_netcdf_to_db(request):
       "filename": "x.nc"  |  "filenames": ["a.nc","b.nc"]  |  "all": true,
       "dry_run": true,                  # يرجّع اللي هيحصل من غير ما يكتب
       "target": "historical|future",    # الافتراضي: auto من scenario/السنة
-      "resolution": "monthly|daily",    # الافتراضي monthly (daily للـ future بس)
+      "resolution": "monthly|daily|hourly", # الافتراضي: auto من محور الوقت
       "variables": ["TEMP_AVG"],        # فلتر بـ ClimateVariable.code
       "variable_map": {"t2m": "TEMP_AVG"},
       "agg": "mean" | {"PRECIP": "sum"},
@@ -418,6 +727,8 @@ def import_netcdf_to_db(request):
     filenames = _resolve_files(data)
     if not filenames:
         return Response({"error": "Send filename, filenames or all=true"}, status=400)
+    if ({"rows", "row_edits", "deleted_row_ids"} & set(data.keys())) and len(filenames) != 1:
+        return Response({"error": "Reviewed rows can only be applied to one uploaded file"}, status=400)
 
     governorates = list(Governorate.objects.exclude(lat__isnull=True).exclude(lon__isnull=True))
     if not governorates:
@@ -454,7 +765,7 @@ def import_netcdf_to_db(request):
       "filename": "x.nc"  |  "filenames": ["a.nc","b.nc"]  |  "all": true,
       "dry_run": true,                  # يرجّع اللي هيحصل من غير ما يكتب
       "target": "historical|future",    # الافتراضي: auto من scenario/السنة
-      "resolution": "monthly|daily",    # الافتراضي monthly (daily للـ future بس)
+      "resolution": "monthly|daily|hourly", # الافتراضي: auto من محور الوقت
       "variables": ["TEMP_AVG"],        # فلتر بـ ClimateVariable.code
       "variable_map": {"t2m": "TEMP_AVG"},
       "agg": "mean" | {"PRECIP": "sum"},

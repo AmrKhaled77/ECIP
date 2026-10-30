@@ -110,6 +110,7 @@ class TimeInfo:
     years: np.ndarray
     months: np.ndarray
     days: np.ndarray
+    hours: np.ndarray
     step_seconds: float
     kind: str          # "subdaily" | "daily" | "monthly"
     calendar: str
@@ -120,6 +121,7 @@ def time_info(ds, axes):
     years = np.asarray(idx.year, dtype=int)
     months = np.asarray(idx.month, dtype=int)
     days = np.asarray(idx.day, dtype=int)
+    hours = np.asarray(idx.hour, dtype=int)
 
     if len(idx) > 1:
         n = min(len(idx) - 1, 200)
@@ -138,7 +140,7 @@ def time_info(ds, axes):
         raise ValueError("Time step is coarser than monthly (e.g. annual); not supported.")
 
     cal = getattr(idx, "calendar", None) or ds[axes.time].encoding.get("calendar") or "standard"
-    return TimeInfo(years, months, days, step, kind, str(cal).lower())
+    return TimeInfo(years, months, days, hours, step, kind, str(cal).lower())
 
 
 def _days_in_month(cal, y, m):
@@ -192,12 +194,18 @@ def extract_metadata(ds, filename):
         s = scenario.lower()
         family = "SSP" if s.startswith("ssp") else "RCP" if s.startswith("rcp") else None
 
+    source = _attr(ds, "activity", "mip_era", "dataset", "project")
+    if not source:
+        source_attr = _attr(ds, "source")
+        if source_attr and "\n" not in source_attr and len(source_attr) <= 120:
+            source = source_attr
+
     return {
         "scenario": scenario,
         "scenario_family": family,
         "model_name": model,
         "ensemble_member": member,
-        "source": _attr(ds, "activity", "source", "institution", "title"),
+        "source": source,
     }
 
 
@@ -337,12 +345,17 @@ def _aggregate(values, ti, keys, resolution, agg, min_coverage):
     dropped = 0
     keep = []
     for k in res.index:
-        y, m = k // 10000, (k // 100) % 100
-        if ti.kind == "monthly" or (ti.kind == "daily" and resolution == "daily"):
+        if resolution == "hourly":
+            y, m = k // 1_000_000, (k // 10_000) % 100
+            expected = max(1.0, 3600.0 / ti.step_seconds)
+        elif ti.kind == "monthly" or (ti.kind == "daily" and resolution == "daily"):
+            y, m = k // 10000, (k // 100) % 100
             expected = 1.0
         elif resolution == "daily":
+            y, m = k // 10000, (k // 100) % 100
             expected = 86400.0 / ti.step_seconds
         else:
+            y, m = k // 10000, (k // 100) % 100
             expected = _days_in_month(ti.calendar, y, m) * 86400.0 / ti.step_seconds
         ok = counts[k] / expected >= min_coverage
         keep.append(ok)
@@ -354,7 +367,7 @@ def _aggregate(values, ti, keys, resolution, agg, min_coverage):
 def extract_points(ds, var_name, axes, ti, idx_arrays, resolution, agg, fn, min_coverage=0.9):
     """
     Yields per calendar year: (periods, array)
-      periods: list of (year, month, day)  (day = 0 for monthly)
+      periods: list of (year, month, day, hour)
       array  : (n_periods, n_points) float64, NaN where no data
     """
     keep_dims = {axes.time_dim} | set(ds[axes.lat].dims) | set(ds[axes.lon].dims)
@@ -364,14 +377,34 @@ def extract_points(ds, var_name, axes, ti, idx_arrays, resolution, agg, fn, min_
 
     if resolution == "monthly":
         keys_all = ti.years * 10000 + ti.months * 100
-    else:
+    elif resolution == "daily":
         keys_all = ti.years * 10000 + ti.months * 100 + ti.days
+    else:
+        keys_all = (
+            ti.years * 1_000_000 + ti.months * 10_000
+            + ti.days * 100 + ti.hours
+        )
 
     for yr in np.unique(ti.years):
         pos = np.where(ti.years == yr)[0]
         chunk = fn(sub.isel({axes.time_dim: pos}).values.astype("float64"))
         ukeys, arr, dropped = _aggregate(chunk, ti, keys_all[pos], resolution, agg, min_coverage)
-        periods = [(int(k // 10000), int((k // 100) % 100), int(k % 100)) for k in ukeys]
+        if resolution == "hourly":
+            periods = [
+                (int(k // 1_000_000), int((k // 10_000) % 100),
+                 int((k // 100) % 100), int(k % 100))
+                for k in ukeys
+            ]
+        elif resolution == "daily":
+            periods = [
+                (int(k // 10000), int((k // 100) % 100), int(k % 100), 0)
+                for k in ukeys
+            ]
+        else:
+            periods = [
+                (int(k // 10000), int((k // 100) % 100), 0, 0)
+                for k in ukeys
+            ]
         yield periods, arr, dropped
 
 
@@ -432,3 +465,18 @@ def describe_variable(name, attrs):
         "unit": unit[:50],
         "source_parameter": name[:100],
     }
+
+
+def infer_variable_name(name, attrs):
+    """Align file variables with catalog parameters using their CF metadata."""
+    key = name.lower()
+    if key == "clt" and str(attrs.get("standard_name") or "").lower() == "cloud_area_fraction":
+        return "cld"
+    if key != "tas":
+        return name
+    methods = str(attrs.get("cell_methods") or "").lower()
+    if re.search(r"\btime:\s*maximum\b", methods):
+        return "tasmax"
+    if re.search(r"\btime:\s*minimum\b", methods):
+        return "tasmin"
+    return name
