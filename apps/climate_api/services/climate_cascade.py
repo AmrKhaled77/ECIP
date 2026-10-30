@@ -87,6 +87,8 @@ def _future_hour_options(selected):
     for field in ("scenario_family", "model_name", "ensemble_member"):
         if field in selected:
             filters[field] = selected[field]
+    if "geography_type" in selected:
+        filters["geography_type"] = selected["geography_type"]
     return list(
         FutureClimateObservation.objects.filter(**filters)
         .exclude(hour__isnull=True)
@@ -98,8 +100,12 @@ def _future_hour_options(selected):
 
 def _future_cascade(params, heat_only=False):
     catalog = FutureClimateAvailability.objects.all()
+    geography_type = params.get("geography_type")
+    if geography_type:
+        catalog = catalog.filter(geography_type=geography_type)
     if heat_only:
         catalog = catalog.filter(temporal_resolution="daily")
+    include_all_families = str(params.get("include_all_families", "")).lower() in ("1", "true", "yes")
 
     variables = _variable_options(catalog, heat_only=heat_only)
     variables_by_code = {item.code: item for item in variables}
@@ -113,7 +119,7 @@ def _future_cascade(params, heat_only=False):
         "ensemble_members": [], "temporal_resolutions": [], "years": [],
         "months": [], "days": [], "hours": [],
     }
-    selected = {}
+    selected = {"geography_type": geography_type} if geography_type else {}
     raw_variable = params.get("variable")
     if heat_only and raw_variable in (None, ""):
         raw_variable = "tmx"
@@ -158,7 +164,7 @@ def _future_cascade(params, heat_only=False):
         required = [name for name in prerequisites if name not in selected]
         if field == "scenario" and "variable" in selected and "scenario_family" not in selected:
             families = _distinct_options(catalog, "scenario_family")
-            if len(families) > 1:
+            if len(families) > 1 and not include_all_families:
                 required = ["scenario_family"]
         if supplied.get("temporal_resolution") == "daily" and field == "hour":
             required = prerequisites
@@ -216,6 +222,17 @@ def _historical_cascade(params):
             HistoricalClimateAvailability.DATASET_PROTECTED_AREA,
         )
     )
+    geography_type = params.get("geography_type")
+    if geography_type:
+        if geography_type not in (
+            HistoricalClimateAvailability.DATASET_GOVERNORATE,
+            HistoricalClimateAvailability.DATASET_PROTECTED_AREA,
+        ):
+            _selection_error("geography_type", geography_type, [
+                HistoricalClimateAvailability.DATASET_GOVERNORATE,
+                HistoricalClimateAvailability.DATASET_PROTECTED_AREA,
+            ])
+        catalog = catalog.filter(dataset=geography_type)
     variables = _variable_options(catalog)
     variables_by_code = {item.code: item for item in variables}
     options = {
