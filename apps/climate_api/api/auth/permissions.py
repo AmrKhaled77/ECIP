@@ -3,16 +3,17 @@ from rest_framework.permissions import BasePermission
 
 
 SUPER_ADMIN_USERNAME = "ECIP-admin"
+SUPER_ADMIN_GROUP_NAME = "ECIP Super Admins"
 ADMIN_GROUP_NAME = "ECIP Admins"
 STAFF_GROUP_NAME = "ECIP Staff"
 
 
 def is_super_admin(user):
+    if not user or not user.is_authenticated:
+        return False
     return bool(
-        user
-        and user.is_authenticated
-        and user.is_superuser
-        and user.username == SUPER_ADMIN_USERNAME
+        (user.is_superuser and user.username.casefold() == SUPER_ADMIN_USERNAME.casefold())
+        or user.groups.filter(name=SUPER_ADMIN_GROUP_NAME).exists()
     )
 
 
@@ -44,7 +45,7 @@ class IsAdminOrSuperAdmin(BasePermission):
 
 
 class IsSuperAdmin(BasePermission):
-    """Only the seeded ECIP super admin can create application admins."""
+    """Only ECIP super admins can manage application accounts."""
 
     def has_permission(self, request, view):
         return is_super_admin(getattr(request, "user", None))

@@ -8,16 +8,21 @@ Converted to DRF @api_view / Response to match the new project style.
 from __future__ import annotations
 
 import uuid
+import logging
 from pathlib import Path
 
 from django.apps import apps
 from django.conf import settings
+from django.db import transaction
 from django.utils.text import slugify
 from rest_framework.decorators import api_view, parser_classes
 from rest_framework.parsers import FormParser, MultiPartParser
 from rest_framework.response import Response
 
 from apps.climate_api.api.auth.permissions import can_upload
+from apps.climate_api.services.upload_history import record_file_upload, risk_layer_history_row
+
+logger = logging.getLogger(__name__)
 
 # ─────────────────────────── auth ────────────────────────────────────────────
 
@@ -344,14 +349,7 @@ def replace_risk_raster_layer(request, layer_id: int):
         for chunk in upload.chunks():
             out.write(chunk)
 
-    # Remove the old file (best-effort — don't fail the request if it's already gone)
     old_path = _resolved_raster_path(layer)
-    if old_path and old_path.exists() and any(_is_inside(old_path, a) for a in _allowed_roots()):
-        try:
-            old_path.unlink()
-        except Exception:
-            pass
-
     root = _project_root()
     rel_path = (
         str(destination.relative_to(root)).replace("\\", "/")
@@ -359,21 +357,48 @@ def replace_risk_raster_layer(request, layer_id: int):
         else str(destination)
     )
 
-    _set_if_exists(layer, "raster_file_path", rel_path, fields)
-    _set_if_exists(layer, "source_file_name", original_name, fields)
-    _set_if_exists(layer, "preview_url", "", fields)
-    _set_if_exists(layer, "is_active", False, fields)
+    try:
+        with transaction.atomic():
+            _set_if_exists(layer, "raster_file_path", rel_path, fields)
+            _set_if_exists(layer, "source_file_name", original_name, fields)
+            _set_if_exists(layer, "preview_url", "", fields)
+            _set_if_exists(layer, "is_active", False, fields)
 
-    meta = _metadata(layer)
-    meta.update({
-        "status": "stored_not_published",
-        "replaced_by_action": True,
-        "original_file_name": original_name,
-        "stored_file_name": safe_name,
-        "raster_rel_path": rel_path,
-    })
-    _set_if_exists(layer, "metadata_json", meta, fields)
-    layer.save()
+            meta = _metadata(layer)
+            meta.update({
+                "status": "stored_not_published",
+                "replaced_by_action": True,
+                "uploaded_by": request.user.get_username(),
+                "uploaded_by_name": " ".join(
+                    part for part in (request.user.first_name, request.user.last_name) if part
+                ),
+                "original_file_name": original_name,
+                "stored_file_name": safe_name,
+                "raster_rel_path": rel_path,
+            })
+            _set_if_exists(layer, "metadata_json", meta, fields)
+            layer.save()
+            record_file_upload(
+                user=request.user,
+                upload_type="risk_geotiff",
+                original_filename=original_name,
+                stored_filename=safe_name,
+                reference_id=layer_id,
+                is_replacement=True,
+                is_imported=True,
+                rows=[risk_layer_history_row(layer)],
+            )
+    except Exception:
+        destination.unlink(missing_ok=True)
+        logger.exception("Could not save the replacement raster and upload history.")
+        return _json(False, "Could not save the replacement upload history.", status=500)
+
+    # Keep the previous file until both the layer update and history entry commit.
+    if old_path and old_path.exists() and any(_is_inside(old_path, allowed) for allowed in _allowed_roots()):
+        try:
+            old_path.unlink()
+        except OSError:
+            logger.exception("Could not remove the replaced raster file %s.", old_path)
 
     return _json(
         True,

@@ -1,4 +1,4 @@
-from django.contrib.auth import authenticate, get_user_model, login, logout
+from django.contrib.auth import authenticate, get_user_model, login, logout, update_session_auth_hash
 from django.contrib.auth.models import Group
 from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError
@@ -15,10 +15,12 @@ from .authentication import SessionAuthentication
 from .permissions import (
     ADMIN_GROUP_NAME,
     STAFF_GROUP_NAME,
+    SUPER_ADMIN_GROUP_NAME,
     SUPER_ADMIN_USERNAME,
     IsSuperAdmin,
     user_role,
 )
+from apps.climate_api.models import UploadHistory
 
 
 def _user_payload(user):
@@ -84,11 +86,188 @@ def current_user_view(request):
     return Response(_user_payload(request.user))
 
 
+@api_view(["POST"])
+@permission_classes([IsAuthenticated])
+def change_password_view(request):
+    current_password = request.data.get("current_password")
+    new_password = request.data.get("new_password")
+    confirm_password = request.data.get("confirm_password")
+    if not all(isinstance(value, str) and value for value in (current_password, new_password, confirm_password)):
+        return Response({"error": "Complete all password fields."}, status=status.HTTP_400_BAD_REQUEST)
+    if not request.user.check_password(current_password):
+        return Response({"error": "Current password is incorrect."}, status=status.HTTP_400_BAD_REQUEST)
+    if new_password != confirm_password:
+        return Response({"error": "New passwords do not match."}, status=status.HTTP_400_BAD_REQUEST)
+    if request.user.check_password(new_password):
+        return Response({"error": "Choose a password different from your current password."}, status=status.HTTP_400_BAD_REQUEST)
+
+    try:
+        validate_password(new_password, user=request.user)
+    except ValidationError as exc:
+        return Response({"error": "; ".join(exc.messages)}, status=status.HTTP_400_BAD_REQUEST)
+
+    request.user.set_password(new_password)
+    request.user.save(update_fields=["password"])
+    update_session_auth_hash(request._request, request.user)
+    return Response({"message": "Password changed successfully."})
+
+
+@api_view(["GET"])
+@permission_classes([IsAuthenticated])
+def upload_history_view(request):
+    role = user_role(request.user)
+    if role not in {"admin", "super_admin"}:
+        return Response({"error": "Upload history is available to administrators only."}, status=status.HTTP_403_FORBIDDEN)
+
+    uploads = UploadHistory.objects.select_related("user").filter(
+        is_imported=True,
+    ).order_by("-imported_at", "-pk")
+    if role == "admin":
+        uploads = uploads.filter(user=request.user)
+
+    try:
+        page = max(1, int(request.query_params.get("page", 1)))
+    except (TypeError, ValueError):
+        page = 1
+    page_size = 50
+    total = uploads.count()
+    pages = (total + page_size - 1) // page_size
+    start = (page - 1) * page_size
+    items = uploads[start:start + page_size]
+
+    return Response({
+        "total": total,
+        "page": page,
+        "page_size": page_size,
+        "pages": pages,
+        "results": [
+            {
+                "id": item.pk,
+                "uploader_username": item.uploader_username,
+                "uploader_name": item.uploader_name,
+                "uploader_role": item.uploader_role,
+                "upload_type": item.upload_type,
+                "original_filename": item.original_filename,
+                "stored_filename": item.stored_filename,
+                "reference_id": item.reference_id,
+                "is_replacement": item.is_replacement,
+                "rows_imported": item.rows_imported,
+                "imported_at": item.imported_at,
+            }
+            for item in items
+        ],
+    })
+
+
+@api_view(["GET"])
+@permission_classes([IsAuthenticated])
+def upload_history_rows_view(request, upload_id):
+    role = user_role(request.user)
+    if role not in {"admin", "super_admin"}:
+        return Response({"error": "Upload history is available to administrators only."}, status=status.HTTP_403_FORBIDDEN)
+
+    uploads = UploadHistory.objects.filter(pk=upload_id, is_imported=True)
+    if role == "admin":
+        uploads = uploads.filter(user=request.user)
+    upload = uploads.first()
+    if upload is None:
+        return Response({"error": "Upload history record not found."}, status=status.HTTP_404_NOT_FOUND)
+
+    try:
+        page = max(1, int(request.query_params.get("page", 1)))
+    except (TypeError, ValueError):
+        page = 1
+    page_size = 100
+    rows = upload.rows.all()
+    total = rows.count()
+    pages = (total + page_size - 1) // page_size
+    start = (page - 1) * page_size
+    items = rows[start:start + page_size]
+
+    if upload.upload_type == UploadHistory.UploadType.RISK_GEOTIFF:
+        columns = [
+            ("layer_id", "Layer ID"),
+            ("sector_code", "Sector"),
+            ("sector_name", "Sector name"),
+            ("subsector_code", "Subsector"),
+            ("subsector_name", "Subsector name"),
+            ("hazard_code", "Hazard"),
+            ("hazard_name", "Hazard name"),
+            ("year", "Year"),
+            ("scenario", "Scenario"),
+            ("temporal_resolution", "Resolution"),
+            ("source_file_name", "Source file"),
+            ("crs", "CRS"),
+            ("width", "Width"),
+            ("height", "Height"),
+            ("raw_min", "Raw minimum"),
+            ("raw_max", "Raw maximum"),
+            ("raw_mean", "Raw mean"),
+            ("scaled_min", "Scaled minimum"),
+            ("scaled_max", "Scaled maximum"),
+            ("scaled_mean", "Scaled mean"),
+        ]
+    elif upload.import_metadata_json.get("target") == "historical":
+        columns = [
+            ("record_id", "Record ID"),
+            ("geography_code", "Governorate code"),
+            ("geography_name", "Governorate"),
+            ("variable_code", "Variable"),
+            ("year", "Year"),
+            ("month", "Month"),
+            ("value", "Value"),
+            ("unit", "Unit"),
+            ("source", "Source"),
+            ("data_mode", "Data mode"),
+        ]
+    else:
+        columns = [
+            ("record_id", "Record ID"),
+            ("geography_code", "Governorate code"),
+            ("geography_name", "Governorate"),
+            ("variable_code", "Variable"),
+            ("year", "Year"),
+            ("month", "Month"),
+            ("day", "Day"),
+            ("hour", "Hour"),
+            ("value", "Value"),
+            ("unit", "Unit"),
+            ("scenario", "Scenario"),
+            ("model_name", "Model"),
+            ("ensemble_member", "Ensemble member"),
+            ("temporal_resolution", "Resolution"),
+            ("source", "Source"),
+        ]
+
+    return Response({
+        "upload": {
+            "id": upload.pk,
+            "upload_type": upload.upload_type,
+            "original_filename": upload.original_filename,
+            "uploader_username": upload.uploader_username,
+            "uploader_name": upload.uploader_name,
+            "rows_imported": upload.rows_imported,
+            "imported_at": upload.imported_at,
+            "is_replacement": upload.is_replacement,
+        },
+        "columns": [{"key": key, "label": label} for key, label in columns],
+        "total": total,
+        "page": page,
+        "page_size": page_size,
+        "pages": pages,
+        "results": [
+            {"row_number": item.row_number, **item.row_data}
+            for item in items
+        ],
+    })
+
+
 @api_view(["GET", "POST"])
 @permission_classes([IsSuperAdmin])
 def user_accounts_view(request):
     User = get_user_model()
     groups = {
+        "super_admin": Group.objects.get_or_create(name=SUPER_ADMIN_GROUP_NAME)[0],
         "admin": Group.objects.get_or_create(name=ADMIN_GROUP_NAME)[0],
         "staff": Group.objects.get_or_create(name=STAFF_GROUP_NAME)[0],
     }
@@ -130,7 +309,7 @@ def user_accounts_view(request):
     if not isinstance(last_name, str) or not last_name.strip():
         return Response({"error": "Last name is required."}, status=status.HTTP_400_BAD_REQUEST)
     if not isinstance(role, str) or role not in groups:
-        return Response({"error": "Role must be admin or staff."}, status=status.HTTP_400_BAD_REQUEST)
+        return Response({"error": "Role must be super_admin, admin or staff."}, status=status.HTTP_400_BAD_REQUEST)
 
     username = username.strip()
     email = email.strip()
@@ -162,14 +341,15 @@ def user_accounts_view(request):
                 last_name=last_name,
                 password=password,
             )
-            user.is_staff = role == "admin"
+            user.is_staff = role in {"admin", "super_admin"}
             user.save(update_fields=["is_staff"])
             user.groups.add(groups[role])
     except IntegrityError:
         return Response({"error": "A user with this username already exists."}, status=status.HTTP_400_BAD_REQUEST)
 
+    role_label = {"super_admin": "Super Admin", "admin": "Admin", "staff": "Staff"}[role]
     return Response(
-        {"message": f"{role.title()} user created successfully.", "user": _user_payload(user)},
+        {"message": f"{role_label} user created successfully.", "user": _user_payload(user)},
         status=status.HTTP_201_CREATED,
     )
 
