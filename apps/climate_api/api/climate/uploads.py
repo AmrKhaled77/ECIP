@@ -13,7 +13,6 @@ from django.db import transaction
 from django.utils import timezone
 from django.utils.text import get_valid_filename
 from rest_framework.decorators import api_view, permission_classes
-from rest_framework.permissions import IsAdminUser
 from rest_framework.response import Response
 
 
@@ -27,6 +26,7 @@ from apps.climate_api.services.availability_catalog import (
     refresh_future_series,
     refresh_historical_scope,
 )
+from apps.climate_api.api.auth.permissions import IsAdminOrSuperAdmin
 from .netcdf_core import (  # لو مش جوه package خليها: from netcdf_core import
     build_converter,
     candidate_variables,
@@ -53,7 +53,6 @@ from django.db import transaction
 from django.utils import timezone
 from django.utils.text import get_valid_filename
 from rest_framework.decorators import api_view, permission_classes
-from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 
 from apps.climate_api.models import (  # عدّل اسم الـ app لو مختلف
@@ -112,7 +111,7 @@ def _safe_upload_name(original_name):
 
 
 @api_view(["POST"])
-# @permission_classes([AllowAny])
+@permission_classes([IsAdminOrSuperAdmin])
 def upload_netcdf(request):
     uploaded_file = request.FILES.get("file")
 
@@ -702,7 +701,7 @@ def _import_one(filename, data, governorates, vars_by_param, vars_by_code, now):
 
 
 @api_view(["POST"])
-# @permission_classes([AllowAny])
+@permission_classes([IsAdminOrSuperAdmin])
 def import_netcdf_to_db(request):
     """
     كل الحقول اختيارية ماعدا الملفات. الباقي بيتكشف من الملف نفسه.

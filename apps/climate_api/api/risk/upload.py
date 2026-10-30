@@ -4,11 +4,11 @@ from pathlib import Path
 
 from django.db import connection
 from django.http import JsonResponse
-from rest_framework.decorators import api_view
+from rest_framework.decorators import api_view, permission_classes
 
+from apps.climate_api.api.auth.permissions import IsAdminOrSuperAdmin
 from apps.climate_api.utils.risk.raster_helper import classification, read_raster_metadata
-from apps.climate_api.utils.helpers import auth_user, json_error
-from apps.climate_api.utils.risk.risk_helpers import preview_url_for_layer
+from apps.climate_api.utils.helpers import json_error
 from apps.climate_api.utils.risk.risk_validation import (
     UploadValidationError,
     validate_upload_request,
@@ -39,11 +39,8 @@ RESPONSE_META_FIELDS = (
 
 
 @api_view(["POST"])
+@permission_classes([IsAdminOrSuperAdmin])
 def upload_risk_raster(request):
-    # check user authentication and permissions
-    # ok, error = auth_user(request)
-    # if not ok:
-    #     return error
 # validate the request and parse the form
     try:
         form = validate_upload_request(request)

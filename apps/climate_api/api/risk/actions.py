@@ -17,11 +17,13 @@ from rest_framework.decorators import api_view, parser_classes
 from rest_framework.parsers import FormParser, MultiPartParser
 from rest_framework.response import Response
 
+from apps.climate_api.api.auth.permissions import can_upload
+
 # ─────────────────────────── auth ────────────────────────────────────────────
 
 def _user_can_manage(request) -> bool:
     user = getattr(request, "user", None)
-    return bool(user and user.is_authenticated and (user.is_staff or user.is_superuser))
+    return can_upload(user)
 
 
 def _forbidden():
