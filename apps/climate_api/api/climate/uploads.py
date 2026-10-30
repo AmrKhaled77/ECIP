@@ -2,7 +2,6 @@
 import logging
 import os
 import uuid
-from datetime import date
 from pathlib import Path as _Path
 
 import numpy as np
@@ -13,55 +12,22 @@ from django.db import transaction
 from django.utils import timezone
 from django.utils.text import get_valid_filename
 from rest_framework.decorators import api_view, permission_classes
-from rest_framework.permissions import IsAdminUser
 from rest_framework.response import Response
-
 
 from apps.climate_api.models import (  # عدّل اسم الـ app لو مختلف
     ClimateObservation,
     ClimateVariable,
     FutureClimateObservation,
     Governorate,
+    UploadHistory,
+    UploadHistoryRow,
 )
 from apps.climate_api.services.availability_catalog import (
     refresh_future_series,
     refresh_historical_scope,
 )
-from .netcdf_core import (  # لو مش جوه package خليها: from netcdf_core import
-    build_converter,
-    candidate_variables,
-    choose_agg,
-    detect_axes,
-    detect_target,
-    extract_metadata,
-    extract_points,
-    nearest_points,
-    time_info,
-)
-
-"""NetCDF upload + import: upload-netcdf/ , import-netcdf/"""
-import logging
-import os
-import uuid
-from pathlib import Path as _Path
-
-import numpy as np
-import xarray as xr
-from django.conf import settings
-from django.core.files.storage import FileSystemStorage
-from django.db import transaction
-from django.utils import timezone
-from django.utils.text import get_valid_filename
-from rest_framework.decorators import api_view, permission_classes
-from rest_framework.permissions import AllowAny
-from rest_framework.response import Response
-
-from apps.climate_api.models import (  # عدّل اسم الـ app لو مختلف
-    ClimateObservation,
-    ClimateVariable,
-    FutureClimateObservation,
-    Governorate,
-)
+from apps.climate_api.api.auth.permissions import IsAdminOrSuperAdmin
+from apps.climate_api.services.upload_history import record_file_upload
 from .netcdf_core import (  # لو مش جوه package خليها: from netcdf_core import
     build_converter,
     candidate_variables,
@@ -112,7 +78,7 @@ def _safe_upload_name(original_name):
 
 
 @api_view(["POST"])
-# @permission_classes([AllowAny])
+@permission_classes([IsAdminOrSuperAdmin])
 def upload_netcdf(request):
     uploaded_file = request.FILES.get("file")
 
@@ -136,6 +102,18 @@ def upload_netcdf(request):
             variables = list(ds.data_vars.keys())
             dimensions = dict(ds.sizes)
             coordinates = list(ds.coords.keys())
+
+        try:
+            record_file_upload(
+                user=request.user,
+                upload_type="climate_netcdf",
+                original_filename=_Path(uploaded_file.name).name,
+                stored_filename=saved_name,
+            )
+        except Exception:
+            upload_storage.delete(saved_name)
+            logger.exception("Could not record the NetCDF upload history.")
+            return Response({"error": "Could not save the upload history."}, status=500)
 
         return Response({
             "status": "success",
@@ -372,6 +350,108 @@ def _resolve_files(data):
         return sorted(f for f in files if _Path(f).suffix.lower() in NETCDF_EXTENSIONS)
     names = _as_list(data.get("filenames")) or _as_list(data.get("filename")) or []
     return names
+
+
+def _save_import_history_rows(
+    *, filename, now, target, resolution, source, data_mode, family,
+    scenario, model_name, member, years, variable_codes,
+):
+    history = UploadHistory.objects.select_for_update().filter(
+        upload_type=UploadHistory.UploadType.CLIMATE_NETCDF,
+        stored_filename=filename,
+    ).first()
+    if history is None:
+        return None
+
+    history.rows.all().delete()
+    if target == "historical":
+        imported_rows = ClimateObservation.objects.filter(
+            created_at=now,
+            source=source,
+            data_mode=data_mode,
+            variable__code__in=variable_codes,
+        ).select_related("governorate", "variable").order_by("pk")
+    else:
+        imported_rows = FutureClimateObservation.objects.filter(
+            created_at=now,
+            geography_type="governorate",
+            scenario=scenario,
+            model_name=model_name,
+            ensemble_member=member,
+            temporal_resolution=resolution,
+            source=source,
+            variable__code__in=variable_codes,
+        ).select_related("variable").order_by("pk")
+
+    snapshots = []
+    row_number = 0
+    for row in imported_rows.iterator(chunk_size=BATCH_SIZE):
+        row_number += 1
+        if target == "historical":
+            row_data = {
+                "record_id": row.pk,
+                "geography_code": row.governorate.code,
+                "geography_name": row.governorate.name_en,
+                "variable_code": row.variable.code,
+                "year": row.year,
+                "month": row.month,
+                "day": None,
+                "hour": None,
+                "value": float(row.value),
+                "unit": row.variable.unit,
+                "source": row.source,
+                "data_mode": row.data_mode,
+            }
+        else:
+            row_data = {
+                "record_id": row.pk,
+                "geography_code": row.geography_code,
+                "geography_name": row.geography_name_en,
+                "variable_code": row.variable.code,
+                "year": row.year,
+                "month": row.month,
+                "day": row.day,
+                "hour": row.hour,
+                "value": float(row.value),
+                "unit": row.unit,
+                "scenario": row.scenario,
+                "model_name": row.model_name,
+                "ensemble_member": row.ensemble_member,
+                "temporal_resolution": row.temporal_resolution,
+                "source": row.source,
+                "method": row.method,
+                "data_quality": row.data_quality,
+            }
+        snapshots.append(UploadHistoryRow(
+            upload=history,
+            row_number=row_number,
+            row_data=row_data,
+        ))
+        if len(snapshots) >= BATCH_SIZE:
+            UploadHistoryRow.objects.bulk_create(snapshots, batch_size=BATCH_SIZE)
+            snapshots = []
+    if snapshots:
+        UploadHistoryRow.objects.bulk_create(snapshots, batch_size=BATCH_SIZE)
+
+    history.rows_imported = row_number
+    history.is_imported = row_number > 0
+    history.imported_at = now
+    history.import_metadata_json = {
+        "target": target,
+        "resolution": resolution,
+        "source": source,
+        "data_mode": data_mode if target == "historical" else None,
+        "scenario_family": family if target == "future" else None,
+        "scenario": scenario if target == "future" else None,
+        "model_name": model_name if target == "future" else None,
+        "ensemble_member": member if target == "future" else None,
+        "years": years,
+        "variable_codes": variable_codes,
+    }
+    history.save(update_fields=[
+        "is_imported", "rows_imported", "imported_at", "import_metadata_json",
+    ])
+    return history.rows_imported
 
 
 def _import_one(filename, data, governorates, vars_by_param, vars_by_code, now):
@@ -683,6 +763,21 @@ def _import_one(filename, data, governorates, vars_by_param, vars_by_code, now):
                 if max_requested_id > review_row_id:
                     raise ValueError(f"Reviewed row {max_requested_id} no longer exists in the file")
 
+            _save_import_history_rows(
+                filename=filename,
+                now=now,
+                target=target,
+                resolution=resolution,
+                source=source,
+                data_mode=data_mode,
+                family=family,
+                scenario=scenario,
+                model_name=model_name,
+                member=member,
+                years=years,
+                variable_codes=[cv.code for _name, cv, *_rest in plans],
+            )
+
     if data.get("delete_after"):
         upload_storage.delete(filename)
 
@@ -702,7 +797,7 @@ def _import_one(filename, data, governorates, vars_by_param, vars_by_code, now):
 
 
 @api_view(["POST"])
-# @permission_classes([AllowAny])
+@permission_classes([IsAdminOrSuperAdmin])
 def import_netcdf_to_db(request):
     """
     كل الحقول اختيارية ماعدا الملفات. الباقي بيتكشف من الملف نفسه.
@@ -737,13 +832,11 @@ def import_netcdf_to_db(request):
     all_vars = list(ClimateVariable.objects.all())
     vars_by_param = {v.source_parameter.lower(): v for v in all_vars if v.source_parameter}
     vars_by_code = {v.code: v for v in all_vars}
-    now = timezone.now()
-
     results = []
     for fname in filenames:
         try:
             # كل ملف في transaction مستقلة: فشل ملف ما بيوقفش الباقي
-            results.append(_import_one(fname, data, governorates, vars_by_param, vars_by_code, now))
+            results.append(_import_one(fname, data, governorates, vars_by_param, vars_by_code, timezone.now()))
         except ValueError as e:          # أخطاء متوقعة برسائل واضحة
             results.append({"filename": fname, "status": "error", "error": str(e)})
         except Exception:

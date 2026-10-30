@@ -2,13 +2,13 @@ import logging
 from pathlib import Path
 
 
-from django.db import connection
+from django.db import connection, transaction
 from django.http import JsonResponse
-from rest_framework.decorators import api_view
+from rest_framework.decorators import api_view, permission_classes
 
+from apps.climate_api.api.auth.permissions import IsAdminOrSuperAdmin
 from apps.climate_api.utils.risk.raster_helper import classification, read_raster_metadata
-from apps.climate_api.utils.helpers import auth_user, json_error
-from apps.climate_api.utils.risk.risk_helpers import preview_url_for_layer
+from apps.climate_api.utils.helpers import json_error
 from apps.climate_api.utils.risk.risk_validation import (
     UploadValidationError,
     validate_upload_request,
@@ -20,6 +20,7 @@ from apps.climate_api.utils.fs_helper import (
     save_upload,
 )
 from apps.climate_api.services.queries import upsert_layer
+from apps.climate_api.services.upload_history import record_file_upload, risk_layer_history_row
 
 logger = logging.getLogger(__name__)
 
@@ -39,11 +40,8 @@ RESPONSE_META_FIELDS = (
 
 
 @api_view(["POST"])
+@permission_classes([IsAdminOrSuperAdmin])
 def upload_risk_raster(request):
-    # check user authentication and permissions
-    # ok, error = auth_user(request)
-    # if not ok:
-    #     return error
 # validate the request and parse the form
     try:
         form = validate_upload_request(request)
@@ -99,6 +97,10 @@ def upload_risk_raster(request):
             "phase": 2,
             "status": "stored_not_published",
             "source": "user_upload",
+            "uploaded_by": request.user.get_username(),
+            "uploaded_by_name": " ".join(
+                part for part in (request.user.first_name, request.user.last_name) if part
+            ),
             "original_file_name": form["original_name"],
             "stored_file_name": stored_name,
             "raster_rel_path": raster_rel_path,
@@ -115,7 +117,17 @@ def upload_risk_raster(request):
     }
 
     try:
-        layer, created, old_path = upsert_layer(lookup, values)
+        with transaction.atomic():
+            layer, created, old_path = upsert_layer(lookup, values)
+            record_file_upload(
+                user=request.user,
+                upload_type="risk_geotiff",
+                original_filename=form["original_name"],
+                stored_filename=stored_name,
+                reference_id=layer.pk,
+                is_imported=True,
+                rows=[risk_layer_history_row(layer)],
+            )
     except Exception:
         remove_quietly(tif_path)
         logger.exception("Could not save uploaded risk GeoTIFF record.")

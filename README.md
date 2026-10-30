@@ -80,7 +80,25 @@ python -m pip install -r requirements.txt
 Copy-Item .env.example .env
 # Edit .env with the PostgreSQL credentials for this machine.
 python manage.py migrate
+python manage.py seed_super_admin
 ```
+
+The initial super admin is `ECIP-admin` with password `ECIP` (unless overridden
+in `.env`). Change this password after the first login with
+`python manage.py changepassword ECIP-admin`. A super admin can create other
+super admins, admins and staff accounts from the **Users** page, including
+names and email for each account's profile. The super admin can deactivate or
+reactivate managed accounts. Staff accounts are read-only; admins and super
+admins can upload data, and super admins can manage accounts.
+Signed-in users can change their password from **Profile** and review their
+import history. Only data successfully saved to the database appears there;
+admins see their own records, the super admin sees all records, and staff have
+no access to upload history.
+Each history entry includes a paginated snapshot of the saved data rows. Existing
+user-uploaded risk layers are added to the history during migration; their
+uploader is shown as `Unknown` when the old database has no uploader metadata.
+Set `CSRF_TRUSTED_ORIGINS` in `.env` to the frontend's origin when using a
+different host or port.
 
 After restoring source climate data, build the availability catalog once (or
 again after a full data restore):
@@ -109,8 +127,9 @@ servers run on the same machine. If the backend is elsewhere, set
 `API_BACKEND_ORIGIN` in `.env.local` to its origin only (for example,
 `http://192.168.1.50:8000`; do not append `/api/v1`) and restart Next.js.
 
-If the app needs login, create a local Django admin account with
-`python manage.py createsuperuser` from the backend directory.
+Application login is provisioned by `python manage.py seed_super_admin` during
+the backend setup above. Add staff and admin accounts from the super admin's
+**Users** page.
 
 ## Environment Variables
 
