@@ -8,6 +8,8 @@ from .climate import (
     ClimateVariable,
     ClimateObservation,
     FutureClimateObservation,
+    FutureClimateAvailability,
+    HistoricalClimateAvailability,
 )
 from .protected_areas import (
     ProtectedArea,
@@ -28,6 +30,8 @@ __all__ = [
     'ClimateVariable',
     'ClimateObservation',
     'FutureClimateObservation',
+    'FutureClimateAvailability',
+    'HistoricalClimateAvailability',
     'ProtectedArea',
     'ProtectedAreaClimateObservation',
     'ProtectedAreaLocalPhoto',

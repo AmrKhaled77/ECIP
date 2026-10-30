@@ -15,6 +15,7 @@ from .maps import (
 from .future import (
     future_scenarios_list,
     future_climate_observations,
+    climate_map_filters,
 )
 
 from .comparison import (

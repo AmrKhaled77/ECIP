@@ -224,22 +224,28 @@ def _comparison_row(variable, baseline_map, future_map):
 
 
 def build_reference_data():
-    from apps.climate_api.models import Governorate
+    from django.db.models import Min, Max
+    from apps.climate_api.models import (
+        Governorate, FutureClimateAvailability, HistoricalClimateAvailability,
+    )
 
     governors = Governorate.objects.order_by("name_ar")
     variables = ClimateVariable.objects.order_by("name_en")
+    # The availability catalogs are pre-aggregated from source observations.
+    # Querying DISTINCT scenarios and min/max years from the raw future table can
+    # scan tens of millions of rows and leave the map's initial selectors blank.
     scenarios = list(
-        FutureClimateObservation.objects
-        .filter(temporal_resolution__iexact="monthly")
+        FutureClimateAvailability.objects
+        .filter(temporal_resolution="monthly")
         .values_list("scenario", flat=True)
         .distinct()
         .order_by("scenario")
     )
-    historical = ClimateObservation.objects.aggregate(
+    historical = HistoricalClimateAvailability.objects.aggregate(
         min_year=Min("year"),
         max_year=Max("year"),
     )
-    future = FutureClimateObservation.objects.aggregate(
+    future = FutureClimateAvailability.objects.aggregate(
         min_year=Min("year"),
         max_year=Max("year"),
     )
@@ -255,6 +261,16 @@ def build_reference_data():
         "scenarios": scenarios,
         "historical_coverage": historical,
         "future_coverage": future,
+        "year_ranges": {
+            "historical": {
+                "min": historical["min_year"] if historical["min_year"] is not None else 0,
+                "max": historical["max_year"] if historical["max_year"] is not None else -1,
+            },
+            "future": {
+                "min": future["min_year"] if future["min_year"] is not None else 0,
+                "max": future["max_year"] if future["max_year"] is not None else -1,
+            },
+        },
     }
 
 

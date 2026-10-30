@@ -4,6 +4,7 @@ from rest_framework.test import APIClient
 from apps.climate_api.models import (
     ClimateVariable,
     FutureClimateObservation,
+    FutureClimateAvailability,
     Governorate,
     ProtectedArea,
 )
@@ -52,7 +53,7 @@ def test_climate_variables_list_is_ordered_by_code(client):
     assert rows[0]["name_fr"] == "Pluie"
 
 
-def test_future_scenarios_groups_and_counts(client):
+def test_future_scenarios_options_are_catalog_backed(client):
     var = ClimateVariable.objects.create(code="tmax", name_ar="x", name_en="x")
     common = dict(
         geography_type="governorate",
@@ -67,15 +68,15 @@ def test_future_scenarios_groups_and_counts(client):
     )
     FutureClimateObservation.objects.create(year=2030, **common)
     FutureClimateObservation.objects.create(year=2031, **common)
+    FutureClimateAvailability.objects.create(
+        variable_id=var.id, geography_type="governorate", scenario_family="SSP",
+        scenario="SSP2-4.5", model_name="m1", ensemble_member="r1i1p1f1",
+        temporal_resolution="monthly", year=2030, month=1, geography_count=1,
+        row_count=1, days_mask=None,
+    )
 
-    rows = client.get("/api/v1/future-scenarios/").json()
+    body = client.get("/api/v1/future-scenarios/", {"variable": "tmax"}).json()
 
-    assert rows == [
-        {
-            "scenario_family": "SSP",
-            "scenario": "SSP2-4.5",
-            "model_name": "m1",
-            "temporal_resolution": "monthly",
-            "count": 2,
-        }
-    ]
+    assert body["selected"] == {"variable": "tmax"}
+    assert body["options"]["scenarios"] == []
+    assert body["options"]["geography_types"] == ["governorate"]

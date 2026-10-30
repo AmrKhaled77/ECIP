@@ -70,3 +70,8 @@ See [`.env.example`](.env.example) for all supported variables.
 Set `DJANGO_SETTINGS_MODULE` to:
 - `config.settings.dev` — local development (default)
 - `config.settings.prod` — production
+
+## Climate availability catalog
+
+Migration, initial population, incremental refresh, audit usage, and the handoff
+for the next backend step are documented in [`STEP_HANDOFF.md`](STEP_HANDOFF.md).

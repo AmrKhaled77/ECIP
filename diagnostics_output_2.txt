@@ -1,0 +1,333 @@
+G:\ecip_repuild\ECIP>"G:\postgris\bin\psql.exe" -X -h localhost -p 5432 -U postgres -d ecip_db -v ON_ERROR_STOP=1 -f "G:\ecip_repuild\ECIP\apps\climate_api\sql\catalog_diagnostics_2.sql"
+Password for user postgres:
+Timing is on.
+BEGIN
+Time: 0.124 ms
+SET
+Time: 0.113 ms
+=== A1. Scenario / model / resolution combos (from existing future_catalog MV) ===
+ scenario_family | scenario |     model_name     | temporal_resolution | min_year | max_year
+-----------------+----------+--------------------+---------------------+----------+----------
+ SSP             | SSP1-2.6 | ACCESS-CM2         | daily               |     2025 |     2100
+ SSP             | SSP1-2.6 | ACCESS-CM2         | hourly              |     2025 |     2100
+ SSP             | SSP1-2.6 | ACCESS-CM2         | monthly             |     2025 |     2100
+ SSP             | SSP1-2.6 | ACCESS-CM2-derived | monthly             |     2025 |     2100
+ SSP             | SSP2-4.5 | ACCESS-CM2         | daily               |     2025 |     2100
+ SSP             | SSP2-4.5 | ACCESS-CM2         | hourly              |     2025 |     2100
+ SSP             | SSP2-4.5 | ACCESS-CM2         | monthly             |     2024 |     2100
+ SSP             | SSP2-4.5 | ACCESS-CM2-derived | monthly             |     2025 |     2100
+ SSP             | SSP5-8.5 | ACCESS-CM2         | daily               |     2025 |     2100
+ SSP             | SSP5-8.5 | ACCESS-CM2         | hourly              |     2025 |     2100
+ SSP             | SSP5-8.5 | ACCESS-CM2         | monthly             |     2025 |     2100
+ SSP             | SSP5-8.5 | ACCESS-CM2-derived | monthly             |     2025 |     2093
+(12 rows)
+
+
+Time: 5.331 ms
+=== A2. Per variable/series: years and month completeness (from future_availability MV) ===
+ code | scenario |     model_name     | ensemble_member | temporal_resolution | min_year | max_year | n_years | all_12_months_every_year
+------+----------+--------------------+-----------------+---------------------+----------+----------+---------+--------------------------
+ cld  | SSP1-2.6 | ACCESS-CM2         | r1i1p1f1        | monthly             |     2025 |     2100 |      76 | t
+ cld  | SSP2-4.5 | ACCESS-CM2         | r1i1p1f1        | monthly             |     2025 |     2100 |      76 | t
+ cld  | SSP5-8.5 | ACCESS-CM2         | r1i1p1f1        | monthly             |     2025 |     2100 |      76 | t
+ dtr  | SSP1-2.6 | ACCESS-CM2         | r1i1p1f1        | monthly             |     2025 |     2100 |      76 | t
+ dtr  | SSP2-4.5 | ACCESS-CM2         | r1i1p1f1        | monthly             |     2025 |     2100 |      76 | t
+ dtr  | SSP5-8.5 | ACCESS-CM2         | r1i1p1f1        | monthly             |     2025 |     2100 |      76 | t
+ frs  | SSP1-2.6 | ACCESS-CM2         | r1i1p1f1        | monthly             |     2025 |     2100 |      76 | t
+ frs  | SSP2-4.5 | ACCESS-CM2         | r1i1p1f1        | monthly             |     2025 |     2100 |      76 | t
+ frs  | SSP5-8.5 | ACCESS-CM2         | r1i1p1f1        | monthly             |     2025 |     2100 |      76 | t
+ pet  | SSP1-2.6 | ACCESS-CM2-derived | r1i1p1f1        | monthly             |     2025 |     2100 |      76 | t
+ pet  | SSP2-4.5 | ACCESS-CM2-derived | r1i1p1f1        | monthly             |     2025 |     2100 |      76 | t
+ pet  | SSP5-8.5 | ACCESS-CM2-derived | r1i1p1f1        | monthly             |     2025 |     2093 |      69 | t
+ pre  | SSP1-2.6 | ACCESS-CM2         | r1i1p1f1        | daily               |     2025 |     2100 |      76 | t
+ pre  | SSP1-2.6 | ACCESS-CM2         | r1i1p1f1        | hourly              |     2025 |     2100 |      76 | t
+ pre  | SSP1-2.6 | ACCESS-CM2         | r1i1p1f1        | monthly             |     2025 |     2100 |      76 | t
+ pre  | SSP2-4.5 | ACCESS-CM2         | r1i1p1f1        | daily               |     2025 |     2100 |      76 | t
+ pre  | SSP2-4.5 | ACCESS-CM2         | r1i1p1f1        | hourly              |     2025 |     2100 |      76 | t
+ pre  | SSP2-4.5 | ACCESS-CM2         | r1i1p1f1        | monthly             |     2024 |     2100 |      77 | t
+ pre  | SSP5-8.5 | ACCESS-CM2         | r1i1p1f1        | daily               |     2025 |     2100 |      76 | t
+ pre  | SSP5-8.5 | ACCESS-CM2         | r1i1p1f1        | hourly              |     2025 |     2100 |      76 | t
+ pre  | SSP5-8.5 | ACCESS-CM2         | r1i1p1f1        | monthly             |     2025 |     2100 |      76 | t
+ rh   | SSP1-2.6 | ACCESS-CM2         | r1i1p1f1        | daily               |     2025 |     2100 |      76 | t
+ rh   | SSP1-2.6 | ACCESS-CM2         | r1i1p1f1        | monthly             |     2025 |     2100 |      76 | t
+ rh   | SSP2-4.5 | ACCESS-CM2         | r1i1p1f1        | daily               |     2025 |     2100 |      76 | t
+ rh   | SSP2-4.5 | ACCESS-CM2         | r1i1p1f1        | monthly             |     2025 |     2100 |      76 | t
+ rh   | SSP5-8.5 | ACCESS-CM2         | r1i1p1f1        | daily               |     2025 |     2100 |      76 | t
+ rh   | SSP5-8.5 | ACCESS-CM2         | r1i1p1f1        | monthly             |     2025 |     2100 |      76 | t
+ tmn  | SSP1-2.6 | ACCESS-CM2         | r1i1p1f1        | daily               |     2025 |     2100 |      76 | t
+ tmn  | SSP1-2.6 | ACCESS-CM2         | r1i1p1f1        | monthly             |     2025 |     2100 |      76 | t
+ tmn  | SSP2-4.5 | ACCESS-CM2         | r1i1p1f1        | daily               |     2025 |     2100 |      76 | t
+ tmn  | SSP2-4.5 | ACCESS-CM2         | r1i1p1f1        | monthly             |     2024 |     2100 |      77 | t
+ tmn  | SSP5-8.5 | ACCESS-CM2         | r1i1p1f1        | daily               |     2025 |     2100 |      76 | t
+ tmn  | SSP5-8.5 | ACCESS-CM2         | r1i1p1f1        | monthly             |     2025 |     2100 |      76 | t
+ tmp  | SSP1-2.6 | ACCESS-CM2         | r1i1p1f1        | daily               |     2025 |     2100 |      76 | t
+ tmp  | SSP1-2.6 | ACCESS-CM2         | r1i1p1f1        | monthly             |     2025 |     2100 |      76 | t
+ tmp  | SSP2-4.5 | ACCESS-CM2         | r1i1p1f1        | daily               |     2025 |     2100 |      76 | t
+ tmp  | SSP2-4.5 | ACCESS-CM2         | r1i1p1f1        | monthly             |     2024 |     2100 |      77 | t
+ tmp  | SSP5-8.5 | ACCESS-CM2         | r1i1p1f1        | daily               |     2025 |     2100 |      76 | t
+ tmp  | SSP5-8.5 | ACCESS-CM2         | r1i1p1f1        | monthly             |     2025 |     2100 |      76 | t
+ tmx  | SSP1-2.6 | ACCESS-CM2         | r1i1p1f1        | daily               |     2025 |     2100 |      76 | t
+ tmx  | SSP1-2.6 | ACCESS-CM2         | r1i1p1f1        | monthly             |     2025 |     2100 |      76 | t
+ tmx  | SSP2-4.5 | ACCESS-CM2         | r1i1p1f1        | daily               |     2025 |     2100 |      76 | t
+ tmx  | SSP2-4.5 | ACCESS-CM2         | r1i1p1f1        | hourly              |     2025 |     2030 |       6 | t
+ tmx  | SSP2-4.5 | ACCESS-CM2         | r1i1p1f1        | monthly             |     2024 |     2100 |      77 | t
+ tmx  | SSP5-8.5 | ACCESS-CM2         | r1i1p1f1        | daily               |     2025 |     2100 |      76 | t
+ tmx  | SSP5-8.5 | ACCESS-CM2         | r1i1p1f1        | monthly             |     2025 |     2100 |      76 | t
+ vap  | SSP1-2.6 | ACCESS-CM2         | r1i1p1f1        | monthly             |     2025 |     2100 |      76 | t
+ vap  | SSP2-4.5 | ACCESS-CM2         | r1i1p1f1        | monthly             |     2025 |     2100 |      76 | t
+ vap  | SSP5-8.5 | ACCESS-CM2         | r1i1p1f1        | monthly             |     2025 |     2093 |      69 | t
+ wet  | SSP1-2.6 | ACCESS-CM2         | r1i1p1f1        | monthly             |     2025 |     2100 |      76 | t
+ wet  | SSP2-4.5 | ACCESS-CM2         | r1i1p1f1        | monthly             |     2025 |     2100 |      76 | t
+ wet  | SSP5-8.5 | ACCESS-CM2         | r1i1p1f1        | monthly             |     2025 |     2100 |      76 | t
+ ws   | SSP1-2.6 | ACCESS-CM2         | r1i1p1f1        | daily               |     2025 |     2100 |      76 | t
+ ws   | SSP1-2.6 | ACCESS-CM2         | r1i1p1f1        | monthly             |     2025 |     2100 |      76 | t
+ ws   | SSP2-4.5 | ACCESS-CM2         | r1i1p1f1        | daily               |     2025 |     2100 |      76 | t
+ ws   | SSP2-4.5 | ACCESS-CM2         | r1i1p1f1        | monthly             |     2025 |     2100 |      76 | t
+ ws   | SSP5-8.5 | ACCESS-CM2         | r1i1p1f1        | daily               |     2025 |     2100 |      76 | t
+ ws   | SSP5-8.5 | ACCESS-CM2         | r1i1p1f1        | monthly             |     2025 |     2100 |      76 | t
+(58 rows)
+
+
+Time: 649.665 ms
+=== A3. Is the MV current? (compare with 69,754,932 rows counted in batch 1) ===
+ mv_total_rows
+---------------
+      69754932
+(1 row)
+
+
+Time: 39.622 ms
+=== B1. Historical governorate data per variable and source ===
+ code |            source             | min_year | max_year |   n
+------+-------------------------------+----------+----------+-------
+ cld  | CRU TS v4.09 nearest centroid |     1901 |     2024 | 40176
+ dtr  | CRU TS v4.09 nearest centroid |     1901 |     2024 | 40176
+ frs  | CRU TS v4.09 nearest centroid |     1901 |     2024 | 40176
+ pet  | CRU TS v4.09 nearest centroid |     1901 |     2024 | 40176
+ pre  | CRU TS v4.09 nearest centroid |     1901 |     2024 | 40176
+ sm   | NASA POWER MERRA-2            |     1981 |     2025 | 14580
+ tmn  | CRU TS v4.09 nearest centroid |     1901 |     2024 | 40176
+ tmp  | CRU TS v4.09 nearest centroid |     1901 |     2024 | 40176
+ tmx  | CRU TS v4.09 nearest centroid |     1901 |     2024 | 40176
+ vap  | CRU TS v4.09 nearest centroid |     1901 |     2024 | 40176
+ wet  | CRU TS v4.09 nearest centroid |     1901 |     2024 | 40176
+ ws   | NASA POWER MERRA-2            |     1981 |     2025 | 14580
+(12 rows)
+
+
+Time: 223.916 ms
+=== B2. Historical protected-area data per variable and source ===
+ code |                source                | min_year | max_year | n_areas |   n
+------+--------------------------------------+----------+----------+---------+-------
+ cld  | CRU TS v4.09 protected-area centroid |     1901 |     2024 |      20 | 29760
+ dtr  | CRU TS v4.09 protected-area centroid |     1901 |     2024 |      20 | 29760
+ frs  | CRU TS v4.09 protected-area centroid |     1901 |     2024 |      20 | 29760
+ pet  | CRU TS v4.09 protected-area centroid |     1901 |     2024 |      20 | 29760
+ pre  | CRU TS v4.09 protected-area centroid |     1901 |     2024 |      20 | 29760
+ tmn  | CRU TS v4.09 protected-area centroid |     1901 |     2024 |      20 | 29760
+ tmp  | CRU TS v4.09 protected-area centroid |     1901 |     2024 |      20 | 29760
+ tmx  | CRU TS v4.09 protected-area centroid |     1901 |     2024 |      20 | 29760
+ vap  | CRU TS v4.09 protected-area centroid |     1901 |     2024 |      20 | 29760
+ wet  | CRU TS v4.09 protected-area centroid |     1901 |     2024 |      20 | 29760
+(10 rows)
+
+
+Time: 591.384 ms
+=== B3. Variables with no data anywhere (future or historical) ===
+ code
+------
+(0 rows)
+
+
+Time: 4.517 ms
+=== C. Current map queries (what the endpoints actually run) ===
+Time: 0.653 ms
+--- C1. monthly: tmp, year 2050, month 1 ---
+                                                                                              QUERY PLAN
+------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ Limit  (cost=1648.93..1648.98 rows=20 width=42) (actual time=64.733..64.738 rows=27.00 loops=1)
+   Buffers: shared hit=1 read=512
+   ->  Sort  (cost=1648.93..1648.98 rows=20 width=42) (actual time=64.732..64.734 rows=27.00 loops=1)
+         Sort Key: f.geography_name_ar
+         Sort Method: quicksort  Memory: 27kB
+         Buffers: shared hit=1 read=512
+         ->  Nested Loop  (cost=0.57..1648.50 rows=20 width=42) (actual time=11.049..64.647 rows=27.00 loops=1)
+               Join Filter: (f.variable_id = v.id)
+               Rows Removed by Join Filter: 297
+               Buffers: shared hit=1 read=512
+               ->  Seq Scan on climate_api_climatevariable v  (cost=0.00..1.16 rows=1 width=8) (actual time=0.014..0.017 rows=1.00 loops=1)
+                     Filter: ((code)::text = 'tmp'::text)
+                     Rows Removed by Filter: 12
+                     Buffers: shared hit=1
+               ->  Index Scan using climate_api_tempora_c45785_idx on climate_api_futureclimateobservation f  (cost=0.57..1644.06 rows=262 width=50) (actual time=11.030..64.526 rows=324.00 loops=1)
+                     Index Cond: (((temporal_resolution)::text = 'monthly'::text) AND (year = 2050) AND (month = 1))
+                     Filter: (((geography_type)::text = 'governorate'::text) AND ((scenario_family)::text = 'SSP'::text) AND ((scenario)::text = 'SSP1-2.6'::text))
+                     Rows Removed by Filter: 648
+                     Index Searches: 1
+                     Buffers: shared read=512
+ Planning:
+   Buffers: shared hit=134 read=10
+ Planning Time: 5.541 ms
+ Execution Time: 64.782 ms
+(24 rows)
+
+
+Time: 72.116 ms
+--- C2. daily: tmp, year 2050, month 1, day 1 ---
+                                                                                             QUERY PLAN
+-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ Limit  (cost=846.66..846.68 rows=10 width=42) (actual time=102.136..102.140 rows=27.00 loops=1)
+   Buffers: shared hit=2 read=489
+   ->  Sort  (cost=846.66..846.68 rows=10 width=42) (actual time=102.135..102.137 rows=27.00 loops=1)
+         Sort Key: f.geography_name_ar
+         Sort Method: quicksort  Memory: 27kB
+         Buffers: shared hit=2 read=489
+         ->  Nested Loop  (cost=0.57..846.49 rows=10 width=42) (actual time=6.909..102.035 rows=27.00 loops=1)
+               Join Filter: (f.variable_id = v.id)
+               Rows Removed by Join Filter: 135
+               Buffers: shared hit=2 read=489
+               ->  Seq Scan on climate_api_climatevariable v  (cost=0.00..1.16 rows=1 width=8) (actual time=0.013..0.018 rows=1.00 loops=1)
+                     Filter: ((code)::text = 'tmp'::text)
+                     Rows Removed by Filter: 12
+                     Buffers: shared hit=1
+               ->  Index Scan using climate_api_tempora_c45785_idx on climate_api_futureclimateobservation f  (cost=0.57..843.65 rows=134 width=50) (actual time=6.892..101.899 rows=162.00 loops=1)
+                     Index Cond: (((temporal_resolution)::text = 'daily'::text) AND (year = 2050) AND (month = 1) AND (day = 1))
+                     Filter: (((geography_type)::text = 'governorate'::text) AND ((scenario_family)::text = 'SSP'::text) AND ((scenario)::text = 'SSP1-2.6'::text))
+                     Rows Removed by Filter: 324
+                     Index Searches: 1
+                     Buffers: shared hit=1 read=489
+ Planning:
+   Buffers: shared hit=3
+ Planning Time: 0.342 ms
+ Execution Time: 102.181 ms
+(24 rows)
+
+
+Time: 102.972 ms
+--- C3. hourly: pre, year 2050, month 1, day 1, hour 0 ---
+                                                                                            QUERY PLAN
+--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ Limit  (cost=121.34..121.35 rows=1 width=42) (actual time=12.688..12.692 rows=27.00 loops=1)
+   Buffers: shared hit=2 read=84
+   ->  Sort  (cost=121.34..121.35 rows=1 width=42) (actual time=12.687..12.689 rows=27.00 loops=1)
+         Sort Key: f.geography_name_ar
+         Sort Method: quicksort  Memory: 27kB
+         Buffers: shared hit=2 read=84
+         ->  Nested Loop  (cost=0.57..121.33 rows=1 width=42) (actual time=0.848..12.611 rows=27.00 loops=1)
+               Join Filter: (f.variable_id = v.id)
+               Buffers: shared hit=2 read=84
+               ->  Seq Scan on climate_api_climatevariable v  (cost=0.00..1.16 rows=1 width=8) (actual time=0.014..0.019 rows=1.00 loops=1)
+                     Filter: ((code)::text = 'pre'::text)
+                     Rows Removed by Filter: 12
+                     Buffers: shared hit=1
+               ->  Index Scan using climate_api_tempora_c45785_idx on climate_api_futureclimateobservation f  (cost=0.57..119.95 rows=18 width=50) (actual time=0.831..12.576 rows=27.00 loops=1)
+                     Index Cond: (((temporal_resolution)::text = 'hourly'::text) AND (year = 2050) AND (month = 1) AND (day = 1) AND (hour = 0))
+                     Filter: (((geography_type)::text = 'governorate'::text) AND ((scenario_family)::text = 'SSP'::text) AND ((scenario)::text = 'SSP1-2.6'::text))
+                     Rows Removed by Filter: 54
+                     Index Searches: 1
+                     Buffers: shared hit=1 read=84
+ Planning:
+   Buffers: shared hit=3
+ Planning Time: 0.354 ms
+ Execution Time: 12.728 ms
+(23 rows)
+
+
+Time: 13.520 ms
+--- C4. heat days: tmx daily, year 2030, all months, threshold 40 ---
+                                                                                                   QUERY PLAN
+-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ GroupAggregate  (cost=139938.50..139944.97 rows=199 width=75) (actual time=213.213..213.490 rows=16.00 loops=1)
+   Group Key: f.geography_code, f.geography_name_ar, f.geography_name_en
+   Buffers: shared hit=3 read=4471
+   ->  Sort  (cost=139938.50..139939.00 rows=199 width=59) (actual time=212.879..212.917 rows=853.00 loops=1)
+         Sort Key: f.geography_code, f.geography_name_ar, f.geography_name_en
+         Sort Method: quicksort  Memory: 91kB
+         Buffers: shared hit=3 read=4471
+         ->  Nested Loop  (cost=66435.70..139930.90 rows=199 width=59) (actual time=191.044..212.258 rows=853.00 loops=1)
+               Buffers: shared hit=3 read=4471
+               ->  Seq Scan on climate_api_climatevariable v  (cost=0.00..1.16 rows=1 width=8) (actual time=0.014..0.017 rows=1.00 loops=1)
+                     Filter: ((code)::text = 'tmx'::text)
+                     Rows Removed by Filter: 12
+                     Buffers: shared hit=1
+               ->  Bitmap Heap Scan on climate_api_futureclimateobservation f  (cost=66435.70..139927.59 rows=215 width=67) (actual time=191.027..212.140 rows=853.00 loops=1)
+                     Recheck Cond: (((temporal_resolution)::text = 'daily'::text) AND (year = 2030) AND (variable_id = v.id))
+                     Filter: ((value > '40'::double precision) AND ((geography_type)::text = 'governorate'::text) AND ((scenario_family)::text = 'SSP'::text) AND ((scenario)::text = 'SSP1-2.6'::text))
+                     Rows Removed by Filter: 28712
+                     Heap Blocks: exact=1153
+                     Buffers: shared hit=2 read=4471
+                     ->  BitmapAnd  (cost=66435.70..66435.70 rows=19468 width=0) (actual time=175.848..175.849 rows=0.00 loops=1)
+                           Buffers: shared hit=2 read=3318
+                           ->  Bitmap Index Scan on climate_api_tempora_c45785_idx  (cost=0.00..3176.77 rows=233620 width=0) (actual time=12.633..12.633 rows=177390.00 loops=1)
+                                 Index Cond: (((temporal_resolution)::text = 'daily'::text) AND (year = 2030))
+                                 Index Searches: 1
+                                 Buffers: shared hit=2 read=164
+                           ->  Bitmap Index Scan on climate_api_futureclimateobservation_variable_id_9a8be8b7  (cost=0.00..63257.98 rows=5811389 width=0) (actual time=161.754..161.754 rows=3742362.00 loops=1)
+                                 Index Cond: (variable_id = v.id)
+                                 Index Searches: 1
+                                 Buffers: shared read=3154
+ Planning:
+   Buffers: shared hit=28 read=4
+ Planning Time: 1.231 ms
+ Execution Time: 213.780 ms
+(33 rows)
+
+
+Time: 216.484 ms
+=== D. Dropdown-style queries against the existing availability MV (for rough comparison) ===
+--- D1. years for tmp / monthly / first scenario ---
+                                                                                        QUERY PLAN
+------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ Sort  (cost=2084.49..2084.69 rows=77 width=4) (actual time=35.028..35.032 rows=76.00 loops=1)
+   Sort Key: a.year
+   Sort Method: quicksort  Memory: 25kB
+   Buffers: shared hit=137 read=150
+   ->  HashAggregate  (cost=2081.31..2082.08 rows=77 width=4) (actual time=34.998..35.008 rows=76.00 loops=1)
+         Group Key: a.year
+         Batches: 1  Memory Usage: 32kB
+         Buffers: shared hit=137 read=150
+         ->  Nested Loop  (cost=0.42..2076.57 rows=1897 width=4) (actual time=0.069..34.567 rows=2052.00 loops=1)
+               Buffers: shared hit=137 read=150
+               ->  Seq Scan on climate_api_climatevariable v  (cost=0.00..1.16 rows=1 width=8) (actual time=0.016..0.021 rows=1.00 loops=1)
+                     Filter: ((code)::text = 'tmp'::text)
+                     Rows Removed by Filter: 12
+                     Buffers: shared hit=1
+               ->  Index Only Scan using fut_avail_key_idx on climate_api_future_availability a  (cost=0.42..2054.86 rows=2055 width=12) (actual time=0.051..34.368 rows=2052.00 loops=1)
+                     Index Cond: ((variable_id = v.id) AND (scenario = 'SSP1-2.6'::text) AND (temporal_resolution = 'monthly'::text))
+                     Heap Fetches: 0
+                     Index Searches: 79
+                     Buffers: shared hit=136 read=150
+ Planning:
+   Buffers: shared hit=3
+ Planning Time: 0.269 ms
+ Execution Time: 35.072 ms
+(23 rows)
+
+
+Time: 35.846 ms
+--- D2. resolutions available for variable tmx ---
+                                                                                     QUERY PLAN
+------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ HashAggregate  (cost=1045.11..1045.13 rows=3 width=7) (actual time=16.255..16.256 rows=3.00 loops=1)
+   Group Key: a.temporal_resolution
+   Batches: 1  Memory Usage: 32kB
+   Buffers: shared hit=167 read=189
+   ->  Nested Loop  (cost=0.42..1022.63 rows=8989 width=7) (actual time=0.061..13.140 rows=12501.00 loops=1)
+         Buffers: shared hit=167 read=189
+         ->  Seq Scan on climate_api_climatevariable v  (cost=0.00..1.16 rows=1 width=8) (actual time=0.019..0.023 rows=1.00 loops=1)
+               Filter: ((code)::text = 'tmx'::text)
+               Rows Removed by Filter: 12
+               Buffers: shared hit=1
+         ->  Index Only Scan using fut_avail_key_idx on climate_api_future_availability a  (cost=0.42..924.09 rows=9738 width=15) (actual time=0.040..12.029 rows=12501.00 loops=1)
+               Index Cond: (variable_id = v.id)
+               Heap Fetches: 0
+               Index Searches: 55
+               Buffers: shared hit=166 read=189
+ Planning Time: 0.186 ms
+ Execution Time: 16.295 ms
+(17 rows)
+
+
+Time: 16.816 ms
+ROLLBACK
+Time: 0.197 ms
