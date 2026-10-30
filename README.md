@@ -51,10 +51,22 @@ separate terminal.
 Create a PostgreSQL database (the default name is `ecip_db`) and configure the
 credentials in `.env` as shown in [`.env.example`](.env.example).
 
+If a database backup was provided, restore it into this database before starting
+the API. For a custom-format backup, for example:
+
+```powershell
+createdb -U postgres ecip_db
+pg_restore -U postgres --no-owner -d ecip_db path\to\ecip.dump
+```
+
+For a plain SQL backup, use `psql -U postgres -d ecip_db -f path\to\ecip.sql`.
+
 **Climate observation tables and data are not included in this repository.**
 Several source models use `managed = False`, so Django migrations do not create
 those tables. Restore the project's PostgreSQL backup or load the source climate
-tables and data before expecting climate endpoints to return observations.
+tables and data before expecting climate endpoints to return observations. A
+clone without that backup can start the web servers, but climate data pages will
+not have source observations to query.
 
 ### 2. Install and start the backend
 
