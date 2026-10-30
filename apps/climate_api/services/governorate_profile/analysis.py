@@ -34,57 +34,62 @@ def _is_precipitation(variable):
     return variable.code.lower() in PRECIPITATION_CODES
 
 
-def _rows_to_month_map(rows):
-    """Map (year, month) to mean value across duplicate sources/models."""
-    result = {}
+def _rows_to_variable_month_maps(rows):
+    """Map each variable to (year, month) means across duplicate records."""
+    result = defaultdict(dict)
     for row in rows:
         if row["month"] is None or not 1 <= row["month"] <= 12:
             continue
-        result[(row["year"], row["month"])] = {
+        result[row["variable_id"]][(row["year"], row["month"])] = {
             "value": float(row["value"]) if row["value"] is not None else None,
             "records": int(row.get("records", 1)),
         }
-    return result
+    return dict(result)
 
 
-def _historical_month_map(governorate, variable, start_year, end_year):
+def _historical_month_maps(governorate, start_year, end_year):
+    """Fetch monthly means for all variables in one grouped database query."""
     rows = (
         ClimateObservation.objects
         .filter(
             governorate=governorate,
-            variable=variable,
             year__gte=start_year,
             year__lte=end_year,
             month__gte=1,
             month__lte=12,
         )
-        .values("year", "month")
+        .values("variable_id", "year", "month")
         .annotate(value=Avg("value"), records=Count("id"))
-        .order_by("year", "month")
+        .order_by("variable_id", "year", "month")
     )
-    return _rows_to_month_map(rows)
+    return _rows_to_variable_month_maps(rows)
 
 
-def _future_month_map(governorate, variable, scenario, start_year, end_year):
+def _future_month_maps(governorate, scenario, start_year, end_year):
     # Do not mix temporal resolutions. Monthly records are required for monthly,
-    # seasonal, and annual calculations in this implementation.
+    # seasonal, and annual calculations in this implementation. Group every
+    # variable in one query instead of rescanning the observations table once
+    # per variable when constructing the profile's comparison rows.
     rows = (
         FutureClimateObservation.objects
         .filter(
-            geography_code__iexact=governorate.code,
-            variable=variable,
+            geography_type="governorate",
+            # The geography index starts with (geography_type, geography_code).
+            # Exact matching lets PostgreSQL use it; iexact wrapped the code in
+            # UPPER() and forced a scan of the very large observations table.
+            geography_code=governorate.code,
             scenario=scenario,
-            temporal_resolution__iexact="monthly",
+            temporal_resolution="monthly",
             year__gte=start_year,
             year__lte=end_year,
             month__gte=1,
             month__lte=12,
         )
-        .values("year", "month")
+        .values("variable_id", "year", "month")
         .annotate(value=Avg("value"), records=Count("id"))
-        .order_by("year", "month")
+        .order_by("variable_id", "year", "month")
     )
-    return _rows_to_month_map(rows)
+    return _rows_to_variable_month_maps(rows)
 
 
 def _annual_series(month_map, variable):
@@ -284,12 +289,12 @@ def build_reference_data():
 
 def build_governorate_profile(governorate, variable, scenario,
                               baseline_start, baseline_end, future_start, future_end):
-    baseline_map = _historical_month_map(
-        governorate, variable, baseline_start, baseline_end
+    baseline_maps = _historical_month_maps(governorate, baseline_start, baseline_end)
+    future_maps = _future_month_maps(
+        governorate, scenario, future_start, future_end
     )
-    future_map = _future_month_map(
-        governorate, variable, scenario, future_start, future_end
-    )
+    baseline_map = baseline_maps.get(variable.id, {})
+    future_map = future_maps.get(variable.id, {})
 
     baseline_annual = _annual_series(baseline_map, variable)
     future_annual = _annual_series(future_map, variable)
@@ -339,12 +344,8 @@ def build_governorate_profile(governorate, variable, scenario,
     comparison = []
     all_variables = ClimateVariable.objects.order_by("name_en")
     for item_variable in all_variables:
-        b_map = _historical_month_map(
-            governorate, item_variable, baseline_start, baseline_end
-        )
-        f_map = _future_month_map(
-            governorate, item_variable, scenario, future_start, future_end
-        )
+        b_map = baseline_maps.get(item_variable.id, {})
+        f_map = future_maps.get(item_variable.id, {})
         comparison.append(_comparison_row(item_variable, b_map, f_map))
 
     return {
