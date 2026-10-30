@@ -40,32 +40,69 @@ ECIP/
         └── management/commands/
 ```
 
-## Quick Start
+## Run locally
 
-```bash
-# 1. Create & activate virtual environment
-python -m venv venv
-venv\Scripts\activate          # Windows
-source venv/bin/activate       # Linux / macOS
+The full application has two repositories: this Django API and the
+`Clima-Frontend-Web` Next.js app. Start PostgreSQL first, then run each app in a
+separate terminal.
 
-# 2. Install dependencies
-pip install -r requirements.txt
+### 1. Prepare the database
 
-# 3. Configure environment
-copy .env.example .env         # Windows
-cp .env.example .env           # Linux / macOS
-# Edit .env with your DB credentials
+Create a PostgreSQL database (the default name is `ecip_db`) and configure the
+credentials in `.env` as shown in [`.env.example`](.env.example).
 
-# 4. Run migrations
+**Climate observation tables and data are not included in this repository.**
+Several source models use `managed = False`, so Django migrations do not create
+those tables. Restore the project's PostgreSQL backup or load the source climate
+tables and data before expecting climate endpoints to return observations.
+
+### 2. Install and start the backend
+
+From the `ECIP` directory:
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install --upgrade pip
+python -m pip install -r requirements.txt
+Copy-Item .env.example .env
+# Edit .env with the PostgreSQL credentials for this machine.
 python manage.py migrate
-
-# 5. Start dev server
-python manage.py runserver
 ```
+
+After restoring source climate data, build the availability catalog once (or
+again after a full data restore):
+
+```powershell
+python manage.py rebuild_climate_catalog
+python manage.py runserver 127.0.0.1:8000
+```
+
+The catalog rebuild reads the source observation tables and can take time on a
+large database. You do not need to rebuild it on every server start. The Django
+API is available at `http://127.0.0.1:8000/api/v1/`.
+
+### 3. Install and start the frontend
+
+In another terminal, from `Clima-Frontend-Web`:
+
+```powershell
+npm ci
+npm run dev
+```
+
+Open `http://localhost:3000`. By default, Next.js proxies API requests to
+`http://127.0.0.1:8000`, so no frontend environment file is needed when both
+servers run on the same machine. If the backend is elsewhere, set
+`API_BACKEND_ORIGIN` in `.env.local` to its origin only (for example,
+`http://192.168.1.50:8000`; do not append `/api/v1`) and restart Next.js.
+
+If the app needs login, create a local Django admin account with
+`python manage.py createsuperuser` from the backend directory.
 
 ## Environment Variables
 
-See [`.env.example`](.env.example) for all supported variables.
+See [`.env.example`](.env.example) for the development database variables.
 
 Set `DJANGO_SETTINGS_MODULE` to:
 - `config.settings.dev` — local development (default)
