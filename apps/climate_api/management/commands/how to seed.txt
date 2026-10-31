@@ -1,0 +1,13 @@
+we have 5 sector we need to seed (costal ,health ,biodiversity ,tourism )
+1- ensure you have the sector table 
+2- edit the tourism sector (id-46) level => 1 and parent=>[null]
+3- run each seed command 
+
+
+
+
+
+
+
+
+any thing wrong contact me 

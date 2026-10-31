@@ -19,17 +19,15 @@ def resolve_managed_raster_path(raw_path):
     project_root, allowed_roots = _managed_raster_paths(str(settings.BASE_DIR))
     if str(raw_path).startswith("uploads") :
         path_arr= str(raw_path )
-        print("🚀 ~ resolve_managed_raster_path ~ path_arr:", path_arr)
         candidate = Path( path_arr)
 
     else:
         path_arr= str(raw_path or "").split("\\uploads")[1]
-        print("🚀 ~ resolve_managed_raster_path ~ path_arr:", path_arr)
         candidate = Path( "uploads"+ path_arr)
 
-    print("🚀 candidate:", candidate)
     if not candidate.is_absolute():
         candidate = project_root / candidate
+    print("🚀 ~ resolve_managed_raster_path ~ candidate:", candidate)
 
     try:
         resolved = candidate.resolve(strict=True)

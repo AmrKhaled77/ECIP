@@ -99,8 +99,7 @@ def risk_raster_preview_png(request, layer_id):
         return json_error("Layer not found.", status=404)
 
     raster_path, path_error = resolve_managed_raster_path(layer.raster_file_path)
-    print("🚀 ~ risk_raster_preview_png ~ path_error:", path_error)
-    print("🚀 ~ risk_raster_preview_png ~ layer.raster_file_path:", layer.raster_file_path)
+    print("🚀 ~ risk_raster_preview_png ~ layer.filePath", layer.raster_file_path)
     if path_error:
         return json_error("Raster file not found.", status=404, layer_id=layer.id)
 
@@ -205,3 +204,38 @@ def risk_available_years(request ,sector_code=None):
         json_dumps_params={"ensure_ascii": False},
     )
 
+
+@api_view(["GET"])
+def risk_available_scenarios(request):
+    """List scenarios available for a year, sector, and subsector."""
+    for parameter, aliases in (
+        ("year", ("year",)),
+        ("sector", ("sector_id", "sector")),
+        ("subsector", ("subsector_id", "subsector")),
+    ):
+        if not any(request.query_params.get(alias, "").strip() for alias in aliases):
+            return json_error(f"{parameter} is required.")
+
+    try:
+        filters = parse_layer_filters(request)
+    except ValueError as exc:
+        return json_error(str(exc))
+
+    year = filters.get("year")
+    if year is None or year < 1901 or year > 2100:
+        return json_error("year must be an integer between 1901 and 2100.")
+
+    scenarios = list(
+        RiskGeotiffLayer.objects.filter(is_active=True, **filters)
+        .values_list("scenario", flat=True)
+        .distinct()
+        .order_by("scenario")
+    )
+    return JsonResponse(
+        {
+            "ok": True,
+            "year": year,
+            "scenarios": scenarios,
+        },
+        json_dumps_params={"ensure_ascii": False},
+    )
