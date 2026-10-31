@@ -24,6 +24,11 @@ from .risk import (
 )
 from .events import LossDamageEvent
 from .uploads import ClimateUploadedFile
+from .markaz import (
+    Markaz,
+    MarkazClimateObservation,
+    MarkazFutureClimateObservation,
+)
 
 __all__ = [
     'Governorate',
@@ -41,4 +46,7 @@ __all__ = [
     'SectorRiskRaster',
     'LossDamageEvent',
     'ClimateUploadedFile',
+    'Markaz',
+    'MarkazClimateObservation',
+    'MarkazFutureClimateObservation',
 ]
