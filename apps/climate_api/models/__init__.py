@@ -29,6 +29,7 @@ from .markaz import (
     MarkazClimateObservation,
     MarkazFutureClimateObservation,
 )
+from .upload_history import UploadHistory, UploadHistoryRow
 
 __all__ = [
     'Governorate',
@@ -49,4 +50,6 @@ __all__ = [
     'Markaz',
     'MarkazClimateObservation',
     'MarkazFutureClimateObservation',
+    'UploadHistory',
+    'UploadHistoryRow',
 ]
