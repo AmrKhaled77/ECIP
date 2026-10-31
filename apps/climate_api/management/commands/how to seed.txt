@@ -1,13 +1,151 @@
-we have 5 sector we need to seed (costal ,health ,biodiversity ,tourism )
-1- ensure you have the sector table 
-2- edit the tourism sector (id-46) level => 1 and parent=>[null]
-3- run each seed command 
+ECIP DATA SEEDING GUIDE
+======================
 
+This guide seeds the five supplied datasets: coastal hazards, health,
+biodiversity, tourism, and desertification/drought.
 
+IMPORTANT
+---------
+- Run commands from the ECIP backend directory (the directory containing manage.py).
+- Use the project's venv and confirm it is connected to the intended database.
+- Make a database backup before importing or replacing production data.
+- Check that the source folders and free disk space are available on the machine
+  running the command. Seeders copy rasters into uploads/.
+- Always run the dry-run command first and review its output.
+- Do not add --replace unless you intentionally want the command's documented
+  replacement behavior. Do not add --no-copy: the database would point to files
+  that were not copied into managed storage.
+- The seeders default to status stored_not_published. Review/publish layers
+  separately if they should be visible to users.
 
+1. OPEN THE BACKEND AND ACTIVATE THE VENV
+-----------------------------------------
+In PowerShell:
 
+    cd "C:\Users\user\coding\Collage courses\graduation project\backend\ECIP"
+    .\venv\Scripts\Activate.ps1
 
+If PowerShell activation is restricted, use the interpreter directly:
 
+    .\venv\Scripts\python.exe manage.py check
 
+2. VERIFY THE DATABASE AND CATEGORY TREE
+----------------------------------------
+Check the configured database in the project's environment/settings before
+running imports. Do not assume another colleague's database has the same IDs.
 
-any thing wrong contact me 
+Inspect the required sector categories:
+
+    python manage.py shell -c "from apps.climate_api.models.risk import SectorRiskCategory as C; print(list(C.objects.filter(code__in=['tourism','biodiversity','coastal_infrastructure','desert','health']).values('id','code','name_en','level','parent_id').order_by('id')))"
+
+The database used when this guide was prepared had these root categories:
+
+    Tourism               id=46, code=tourism
+    Biodiversity          id=47, code=biodiversity
+    Coastal infrastructure id=58, code=coastal_infrastructure
+    Desert                id=61, code=desert
+    Health                id=69, code=health
+
+Each root should have level=1 and parent_id=None. Confirm that required children
+also exist, especially Health and Biodiversity categories whose IDs are used by
+their seeders. The coastal seeder expects Red Sea and Mediterranean Sea beneath
+coastal_infrastructure. It creates Agriculture Damage, Flood Damage, and Urban
+Damage beneath Mediterranean Sea.
+
+Tourism was already a root (level 1, parent_id=None) in the checked database;
+do not move or recreate it there. If a target database differs, stop and have
+the database owner confirm/correct the category hierarchy before seeding.
+
+3. CHECK DJANGO AND COMMAND AVAILABILITY
+----------------------------------------
+    python manage.py check
+    python manage.py help seed_coastal_hazards
+    python manage.py help seed_health_geotiffs
+    python manage.py help seed_bio_geotiffs
+    python manage.py help seed_tourism_sector_tiffs
+    python manage.py help seed_desert_hazards
+
+Use the model name climate_api.RiskGeotiffLayer for these seeders. Do not run
+migrations just for seeding unless the project maintainer explicitly requests
+a schema change.
+
+4. DRY-RUN EACH DATASET
+-----------------------
+Coastal hazards (the source folder is named "costal"):
+
+    python manage.py seed_coastal_hazards --root "C:\Users\user\coding\Collage courses\graduation project\Final_Data_To Be Uploaded\costal" --dry-run
+
+Health:
+
+    python manage.py seed_health_geotiffs --root "C:\Users\user\coding\Collage courses\graduation project\Final_Data_To Be Uploaded\health" --model climate_api.RiskGeotiffLayer --dry-run
+
+Biodiversity:
+
+    python manage.py seed_bio_geotiffs --root "C:\Users\user\coding\Collage courses\graduation project\Final_Data_To Be Uploaded\Dr_Kareem biodiverse" --model climate_api.RiskGeotiffLayer --dry-run
+
+Tourism:
+
+    python manage.py seed_tourism_sector_tiffs --root "C:\Users\user\coding\Collage courses\graduation project\Final_Data_To Be Uploaded\tourism" --model climate_api.RiskGeotiffLayer --category-model climate_api.SectorRiskCategory --dry-run
+
+Desertification and drought:
+Replace YYYY with the year to associate with DROUGHT_HAZ.tif; that raster's
+filename does not contain a year. Desertification TIFF filenames supply their
+own period. The seeded year is now the period START year (for example,
+LD2010_14.tif gets year=2010 and metadata period=2010-2014).
+
+    python manage.py seed_desert_hazards --root "C:\Users\user\coding\Collage courses\graduation project\Final_Data_To Be Uploaded\Drought and Desertification Maps May 15 2026 داتا د وديد النهائية" --model climate_api.RiskGeotiffLayer --drought-year YYYY --dry-run
+
+Check each dry-run for the expected raster count, categories, year, scenario,
+source files, and skipped-file messages. Fix missing paths or category problems
+before proceeding. A dry-run does not create database rows or copy files.
+
+5. RUN THE SEEDERS
+------------------
+After reviewing dry-run output, run the same five commands again, removing
+only --dry-run. For example:
+
+    python manage.py seed_coastal_hazards --root "C:\Users\user\coding\Collage courses\graduation project\Final_Data_To Be Uploaded\costal"
+    python manage.py seed_health_geotiffs --root "C:\Users\user\coding\Collage courses\graduation project\Final_Data_To Be Uploaded\health" --model climate_api.RiskGeotiffLayer
+    python manage.py seed_bio_geotiffs --root "C:\Users\user\coding\Collage courses\graduation project\Final_Data_To Be Uploaded\Dr_Kareem biodiverse" --model climate_api.RiskGeotiffLayer
+    python manage.py seed_tourism_sector_tiffs --root "C:\Users\user\coding\Collage courses\graduation project\Final_Data_To Be Uploaded\tourism" --model climate_api.RiskGeotiffLayer --category-model climate_api.SectorRiskCategory
+    python manage.py seed_desert_hazards --root "C:\Users\user\coding\Collage courses\graduation project\Final_Data_To Be Uploaded\Drought and Desertification Maps May 15 2026 داتا د وديد النهائية" --model climate_api.RiskGeotiffLayer --drought-year YYYY
+
+Run one command at a time and wait for its "Finished"/"Seeding complete" summary.
+Save the output and resolve any "Skipped" rows before reporting completion.
+The seeder commands are intended to be rerunnable, but inspect the output and
+database before using any destructive replacement option.
+
+6. VERIFY DATABASE ROWS AND STORED FILES
+----------------------------------------
+Check row counts by sector and source. Example:
+
+    python manage.py shell -c "from django.db.models import Count; from apps.climate_api.models.risk import RiskGeotiffLayer as R; print(list(R.objects.values('sector_code','sector_name_en').annotate(total=Count('id')).order_by('sector_code')))"
+
+Check that expected source files were imported, that desertification year and
+period metadata are correct, and that each raster_file_path exists under the
+backend project directory. For example, LD2010_14.tif should have year 2010
+and metadata_json.period='2010-2014'.
+
+For coastal layers, verify that stored GeoTIFFs are EPSG:4326. The coastal
+seeder reprojects source rasters to EPSG:4326 because the raster upload/display
+pipeline expects WGS84.
+
+Example API checks (replace IDs with those in the target database):
+
+    GET /api/v1/risk-rasters/layers/?sector_id=61&subsector_id=63&year=2010&scenario=historical&limit=20
+    GET /api/v1/risk-rasters/scenarios/?year=2023&sector_id=58&subsector_id=60
+
+The layer endpoint's scenario filter is case-insensitive. Check both the API
+row count and raster_file_exists; a database row whose TIFF is missing is not
+a complete seed.
+
+7. REPORT RESULTS
+-----------------
+For each dataset, report:
+- The command used and source folder.
+- Number created, updated, skipped, and (for coastal) categories created.
+- Any missing raster files, CRS errors, or skipped TIFFs.
+- The sector/subsector and scenario/year coverage verified.
+
+If a command fails or skips expected data, stop and share the full command,
+traceback/output, and the affected relative TIFF path with the project maintainer.
