@@ -4,17 +4,39 @@ Django base settings for ECIP project.
 
 import os
 from pathlib import Path
-import os
+from importlib.util import find_spec
 from dotenv import load_dotenv
-
-os.environ["PATH"] = os.pathsep + r"C:\Users\asusd\AppData\Local\Programs\OSGeo4W\bin"
-
-GDAL_LIBRARY_PATH = r"C:\Users\asusd\AppData\Local\Programs\OSGeo4W\bin\gdal313.dll"
-GEOS_LIBRARY_PATH = r"C:\Users\asusd\AppData\Local\Programs\OSGeo4W\bin\geos_c.dll"
 
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent.parent
 load_dotenv(BASE_DIR / '.env')
+
+# Optional GeoDjango libraries. Keep the existing PATH intact and let Django
+# discover GDAL/GEOS when explicit library paths aren't configured.
+osgeo4w_bin = os.environ.get("OSGEO4W_BIN")
+if osgeo4w_bin:
+    os.environ["PATH"] = os.pathsep.join(
+        path for path in (osgeo4w_bin, os.environ.get("PATH", "")) if path
+    )
+
+GDAL_LIBRARY_PATH = os.environ.get("GDAL_LIBRARY_PATH")
+GEOS_LIBRARY_PATH = os.environ.get("GEOS_LIBRARY_PATH")
+
+# Rasterio's Windows wheel bundles GDAL and GEOS under rasterio.libs. Reuse
+# those libraries when no explicit system-library paths were configured.
+if os.name == "nt" and not GDAL_LIBRARY_PATH and not GEOS_LIBRARY_PATH:
+    rasterio_spec = find_spec("rasterio")
+    if rasterio_spec and rasterio_spec.origin:
+        rasterio_libs = Path(rasterio_spec.origin).resolve().parent.parent / "rasterio.libs"
+        if rasterio_libs.is_dir():
+            gdal_libraries = sorted(rasterio_libs.glob("gdal*.dll"))
+            geos_libraries = sorted(rasterio_libs.glob("geos_c*.dll"))
+            if gdal_libraries and geos_libraries:
+                GDAL_LIBRARY_PATH = str(gdal_libraries[0])
+                GEOS_LIBRARY_PATH = str(geos_libraries[0])
+                os.environ["PATH"] = os.pathsep.join(
+                    path for path in (str(rasterio_libs), os.environ.get("PATH", "")) if path
+                )
 
 # Application definition
 

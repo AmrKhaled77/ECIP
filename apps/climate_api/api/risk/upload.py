@@ -95,7 +95,7 @@ def upload_risk_raster(request):
         "classification_json": classes,
         "metadata_json": {
             "phase": 2,
-            "status": "stored_not_published",
+            "status": "published",
             "source": "user_upload",
             "uploaded_by": request.user.get_username(),
             "uploaded_by_name": " ".join(
@@ -146,11 +146,9 @@ def upload_risk_raster(request):
     return JsonResponse(
         {
             "ok": True,
-            "message": (
-                "Risk raster uploaded and  it on the map."
-            ),
+            "message": "Risk raster uploaded and published to the map.",
             "phase": 2,
-            "status": "stored_not_published",
+            "status": "published" if layer.is_active else "stored_not_published",
             "created": created,
             "layer_id": layer.pk,
             "db_engine": connection.vendor,
@@ -164,8 +162,14 @@ def upload_risk_raster(request):
             "source_file_name": form["original_name"],
             **{key: meta[key] for key in RESPONSE_META_FIELDS},
             "classification": classes,
-            "is_active": False,
-            "preview_url": "",
+            "is_active": layer.is_active,
+            "preview_url": (
+                request.build_absolute_uri(
+                    f"/api/v1/risk-rasters/layer/{layer.id}/preview.png"
+                )
+                if layer.is_active
+                else ""
+            ),
         },
         json_dumps_params={"ensure_ascii": False},
     )
