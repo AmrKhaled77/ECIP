@@ -550,6 +550,54 @@ Returns `[]` if no projection data exists.
 
 ---
 
+### `GET /api/v1/markaz-climate-period-map/`
+
+One historical or projected climate average per markaz over an inclusive year range. The endpoint averages
+available monthly values for each markaz. For future data it first averages model values within each month,
+then averages the available monthly means across the range.
+
+**Query Parameters**
+
+| Parameter | Type | Required | Description |
+| :--- | :--- | :--- | :--- |
+| `dataset` | string | **Yes** | `historical` or `future` |
+| `variable` | string | **Yes** | ClimateVariable code (e.g. `tmp`, `pre`) |
+| `year_from` | int | **Yes** | Inclusive first year |
+| `year_to` | int | **Yes** | Inclusive last year; must be greater than or equal to `year_from` |
+| `governorate` | string | No | Governorate code(s), comma-separated |
+| `scenario` | string | Future only | Projection scenario (e.g. `SSP2-4.5`) |
+
+**Response** — `200 OK`, array (one item per markaz with observations)
+
+```json
+[
+  {
+    "code": "cairo-maadi",
+    "name_ar": "المعادي",
+    "name_en": "Maadi",
+    "governorate": "cairo",
+    "lat": 29.9710,
+    "lon": 31.2565,
+    "variable": "tmp",
+    "value": 27.3,
+    "unit": "°C",
+    "year_from": 1991,
+    "year_to": 2020,
+    "dataset": "historical",
+    "scenario": null,
+    "month_count": 360,
+    "cells": 4,
+    "coverage": 0.91
+  }
+]
+```
+
+`month_count` is the number of monthly values included in the average. Future responses also include `model_count`,
+the maximum number of models contributing to a monthly mean. Returns `[]` when no observations match.
+Invalid dataset, missing filters, unknown variable, or reversed year ranges return `400` with `{"error": "..."}`.
+
+---
+
 ### `GET /api/v1/markaz-climate/`
 
 Historical climate **time series** for a single markaz and variable.

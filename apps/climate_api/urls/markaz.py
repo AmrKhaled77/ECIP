@@ -7,5 +7,6 @@ urlpatterns = [
     path("markaz/lookup/", views.markaz_lookup),
     path("markaz-climate-map/", views.markaz_climate_map),
     path("markaz-future-climate-map/", views.markaz_future_climate_map),
+    path("markaz-climate-period-map/", views.markaz_climate_period_map),
     path("markaz-climate/", views.markaz_climate_series),
 ]

@@ -230,6 +230,109 @@ def markaz_future_climate_map(request):
 
 
 @api
+def markaz_climate_period_map(request):
+    """Return one mean monthly climate value per markaz over an inclusive year range.
+
+    GET /markaz-climate-period-map/?dataset=historical&variable=tmp&year_from=1991&year_to=2020&governorate=cairo
+    For future data, include scenario=SSP2-4.5. Model values are averaged within
+    each markaz/month before the monthly means are averaged across the period.
+    """
+    dataset = request.GET.get("dataset", "").strip().lower()
+    if dataset not in {"historical", "future"}:
+        raise BadRequest("'dataset' must be 'historical' or 'future'")
+
+    variable_code = request.GET.get("variable", "").strip()
+    if not variable_code:
+        raise BadRequest("'variable' is required")
+    variable = _variable(variable_code)
+    year_from, year_to = _int(request, "year_from"), _int(request, "year_to")
+    if year_from is None or year_to is None:
+        raise BadRequest("'year_from' and 'year_to' are required")
+    if year_from > year_to:
+        raise BadRequest("'year_from' cannot be greater than 'year_to'")
+
+    governorate = request.GET.get("governorate", "").strip()
+    governorate_codes = [code for code in governorate.split(",") if code]
+
+    if dataset == "historical":
+        qs = MarkazClimateObservation.objects.filter(
+            variable=variable, year__gte=year_from, year__lte=year_to,
+        )
+        if governorate_codes:
+            qs = qs.filter(markaz__governorate__code__in=governorate_codes)
+        qs = _primary_source(qs, ["source", "data_mode"])
+        rows = list(qs.values("markaz_id").annotate(
+            value=Avg("value"), coverage=Avg("coverage"), month_count=Count("id"),
+            cells=Max("cells"),
+        ))
+        scenario = None
+    else:
+        scenario = request.GET.get("scenario", "").strip()
+        if not scenario:
+            raise BadRequest("'scenario' is required for future data")
+        qs = MarkazFutureClimateObservation.objects.filter(
+            variable=variable, scenario=scenario, year__gte=year_from, year__lte=year_to,
+        )
+        if governorate_codes:
+            qs = qs.filter(markaz__governorate__code__in=governorate_codes)
+        # Average ensemble members within each model first, then give each
+        # model equal weight within a month and each available month equal
+        # weight within the requested range.
+        model_month_rows = qs.values("markaz_id", "year", "month", "model_name").annotate(
+            value=Avg("value"), coverage=Avg("coverage"), cells=Max("cells"),
+        ).order_by().iterator(chunk_size=5000)
+        monthly = {}
+        for row in model_month_rows:
+            key = (row["markaz_id"], row["year"], row["month"])
+            item = monthly.setdefault(key, {
+                "value_sum": 0.0, "coverage_sum": 0.0, "model_count": 0, "cells": 0,
+            })
+            item["value_sum"] += row["value"]
+            item["coverage_sum"] += row["coverage"]
+            item["model_count"] += 1
+            item["cells"] = max(item["cells"], row["cells"])
+
+        accumulated = {}
+        for (markaz_id, _year, _month), month in monthly.items():
+            item = accumulated.setdefault(markaz_id, {
+                "value_sum": 0.0, "coverage_sum": 0.0, "month_count": 0,
+                "cells": 0, "model_count": 0,
+            })
+            item["value_sum"] += month["value_sum"] / month["model_count"]
+            item["coverage_sum"] += month["coverage_sum"] / month["model_count"]
+            item["month_count"] += 1
+            item["cells"] = max(item["cells"], month["cells"])
+            item["model_count"] = max(item["model_count"], month["model_count"])
+        rows = [
+            {"markaz_id": markaz_id, "value": item["value_sum"] / item["month_count"],
+             "coverage": item["coverage_sum"] / item["month_count"], "month_count": item["month_count"],
+             "cells": item["cells"], "model_count": item["model_count"]}
+            for markaz_id, item in accumulated.items()
+        ]
+
+    markaz_by_id = Markaz.objects.select_related("governorate").in_bulk(
+        [row["markaz_id"] for row in rows]
+    )
+    return JsonResponse([
+        {
+            **_markaz_base(markaz_by_id[row["markaz_id"]]),
+            "variable": variable.code,
+            "value": row["value"],
+            "unit": variable.unit,
+            "year_from": year_from,
+            "year_to": year_to,
+            "dataset": dataset,
+            "scenario": scenario,
+            "month_count": row["month_count"],
+            "cells": row["cells"],
+            "coverage": round(row["coverage"], 4),
+            **({"model_count": row["model_count"]} if dataset == "future" else {}),
+        }
+        for row in rows
+    ], safe=False)
+
+
+@api
 def markaz_climate_series(request):
     """GET /markaz-climate/?markaz=cairo-maadi&variable=pre[&year_from=2000&year_to=2024&month=7]
     The time series of one variable for one markaz."""
