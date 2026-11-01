@@ -2,9 +2,15 @@
 Django base settings for ECIP project.
 """
 
+import os
 from pathlib import Path
 import os
 from dotenv import load_dotenv
+
+os.environ["PATH"] = os.pathsep + r"C:\Users\asusd\AppData\Local\Programs\OSGeo4W\bin"
+
+GDAL_LIBRARY_PATH = r"C:\Users\asusd\AppData\Local\Programs\OSGeo4W\bin\gdal313.dll"
+GEOS_LIBRARY_PATH = r"C:\Users\asusd\AppData\Local\Programs\OSGeo4W\bin\geos_c.dll"
 
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent.parent
@@ -22,6 +28,7 @@ INSTALLED_APPS = [
     'rest_framework',
     'corsheaders',
     'apps.climate_api',
+    'django.contrib.gis',
 ]
 
 

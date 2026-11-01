@@ -213,6 +213,9 @@ def parse_layer_filters(request, include_active=False):
                 normalized = ACTIVE_FILTER_VALUES[normalized.lower()]
             except KeyError:
                 raise ValueError("is_active must be a boolean") from None
+        elif field == "scenario":
+            filters["scenario__iexact"] = normalized
+            continue
 
         filters[field] = normalized
 
