@@ -21,6 +21,12 @@ from rest_framework.decorators import api_view
 from rest_framework.response import Response
 from django.shortcuts import get_object_or_404
 from rest_framework import serializers
+from rest_framework.decorators import api_view
+from rest_framework.response import Response
+from rest_framework import status
+
+from .governorate_summaries import ensure_governorate_summaries
+from ...models.risk import RiskGeotiffLayer, RiskGovernorateSummary
 
 
 
@@ -205,3 +211,54 @@ def risk_available_years(request ,sector_code=None):
         json_dumps_params={"ensure_ascii": False},
     )
 
+@api_view(["GET"])
+def risk_governorate_summaries(request, layer_id):
+    layer = RiskGeotiffLayer.objects.filter(pk=layer_id).first()
+
+    if not layer:
+        return Response(
+            {"error": "Risk layer not found."},
+            status=status.HTTP_404_NOT_FOUND,
+        )
+
+    try:
+        result = ensure_governorate_summaries(layer)
+
+        summaries = RiskGovernorateSummary.objects.filter(
+            layer=layer
+        ).order_by("governorate_name_en")
+
+        data = [
+            {
+                "governorate_code": row.governorate_code,
+                "governorate_name_en": row.governorate_name_en,
+                "governorate_name_ar": row.governorate_name_ar,
+                "pixel_count": row.pixel_count,
+                "min_value": row.min_value,
+                "max_value": row.max_value,
+                "mean_value": row.mean_value,
+                "median_value": row.median_value,
+                "std_value": row.std_value,
+                "risk_class": row.risk_class,
+                "risk_label_en": row.risk_label_en,
+                "risk_label_ar": row.risk_label_ar,
+                "risk_color": row.risk_color,
+                "class_distribution": (
+                    row.metadata_json or {}
+                ).get("class_distribution", []),
+            }
+            for row in summaries
+        ]
+
+        return Response({
+            "layer_id": layer.id,
+            "count": len(data),
+            "cached": result.get("cached", False),
+            "results": data,
+        })
+
+    except Exception as exc:
+        return Response(
+            {"error": str(exc)},
+            status=status.HTTP_500_INTERNAL_SERVER_ERROR,
+        )
