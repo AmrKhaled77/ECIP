@@ -67,7 +67,7 @@ class RiskGovernorateSummary(models.Model):
     risk_label_en = models.CharField(max_length=100)
     risk_color = models.CharField(max_length=30)
     metadata_json = models.JSONField()
-    updated_at = models.DateTimeField()
+    updated_at = models.DateTimeField(auto_now=True)
     layer = models.ForeignKey('RiskGeotiffLayer', models.DO_NOTHING)
 
     class Meta:
