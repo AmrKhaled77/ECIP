@@ -19,6 +19,7 @@ from .protected_areas import (
 from .risk import (
     RiskGeotiffLayer,
     RiskGovernorateSummary,
+    RiskMarkazSummary,
     SectorRiskCategory,
     SectorRiskRaster,
 )
@@ -43,6 +44,7 @@ __all__ = [
     'ProtectedAreaLocalPhoto',
     'RiskGeotiffLayer',
     'RiskGovernorateSummary',
+    'RiskMarkazSummary',
     'SectorRiskCategory',
     'SectorRiskRaster',
     'LossDamageEvent',

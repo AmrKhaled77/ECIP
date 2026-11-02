@@ -26,6 +26,8 @@ urlpatterns = [
     path("years/active/<int:sector_code>", catalog.risk_available_years, name="years-active"),
     path("risk-rasters/layer/<int:layer_id>/governorate-summaries/",
     catalog.risk_governorate_summaries,),
+    path("risk-rasters/layer/<int:layer_id>/markaz-summaries/",
+    catalog.risk_markaz_summaries, name="risk-markaz-summaries"),
 
 ] 
 

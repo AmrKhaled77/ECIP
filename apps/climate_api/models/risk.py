@@ -79,6 +79,33 @@ class RiskGovernorateSummary(models.Model):
         return f"{self.governorate_name_en} - {self.risk_label_en}"
 
 
+class RiskMarkazSummary(models.Model):
+    """Cached risk raster statistics for one Markaz and one uploaded layer."""
+    id = models.BigAutoField(primary_key=True)
+    layer_id = models.BigIntegerField()
+    markaz_code = models.CharField(max_length=100)
+    markaz_name_ar = models.CharField(max_length=150)
+    markaz_name_en = models.CharField(max_length=150)
+    governorate_code = models.CharField(max_length=100)
+    pixel_count = models.IntegerField()
+    mean_value = models.FloatField(blank=True, null=True)
+    risk_class = models.IntegerField(blank=True, null=True)
+    risk_label_ar = models.CharField(max_length=100)
+    risk_label_en = models.CharField(max_length=100)
+    risk_color = models.CharField(max_length=30)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = "climate_api_riskmarkazsummary"
+        constraints = [
+            models.UniqueConstraint(fields=("layer_id", "markaz_code"), name="uniq_risk_markaz_layer")
+        ]
+        indexes = [models.Index(fields=("layer_id", "governorate_code"), name="risk_markaz_layer_gov_idx")]
+
+    def __str__(self):
+        return f"{self.markaz_name_en} - {self.risk_label_en}"
+
+
 class SectorRiskCategory(models.Model):
     id = models.BigAutoField(primary_key=True)
     code = models.CharField(unique=True, max_length=160)

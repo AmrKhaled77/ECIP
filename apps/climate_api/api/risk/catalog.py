@@ -5,7 +5,8 @@ from django.db.models import Count
 from django.http import HttpResponse, JsonResponse
 from rest_framework.decorators import api_view
 
-from apps.climate_api.models.risk import RiskGeotiffLayer ,SectorRiskCategory
+from apps.climate_api.models.markaz import Markaz
+from apps.climate_api.models.risk import RiskGeotiffLayer, RiskMarkazSummary, SectorRiskCategory
 from apps.climate_api.utils.helpers import auth_user, json_error
 from apps.climate_api.utils.risk.risk_helpers import (
     resolve_managed_raster_path,
@@ -26,6 +27,7 @@ from rest_framework.response import Response
 from rest_framework import status
 
 from .governorate_summaries import ensure_governorate_summaries
+from .markaz_summaries import ensure_markaz_summaries
 from ...models.risk import RiskGeotiffLayer, RiskGovernorateSummary
 
 
@@ -261,6 +263,55 @@ def risk_governorate_summaries(request, layer_id):
             {"error": str(exc)},
             status=status.HTTP_500_INTERNAL_SERVER_ERROR,
         )
+
+
+@api_view(["GET"])
+def risk_markaz_summaries(request, layer_id):
+    """Return cached mean risk pixel values and classes for a governorate's Markaz."""
+    layer = RiskGeotiffLayer.objects.filter(pk=layer_id).first()
+    if not layer:
+        return Response({"error": "Risk layer not found."}, status=status.HTTP_404_NOT_FOUND)
+
+    governorate_code = (request.query_params.get("governorate") or "").strip()
+    if not governorate_code:
+        return Response({"error": "The governorate query parameter is required."}, status=status.HTTP_400_BAD_REQUEST)
+
+    markaze = Markaz.objects.filter(governorate__code__iexact=governorate_code)
+    if not markaze.exists():
+        return Response({"error": "No Markaz found for this governorate."}, status=status.HTTP_404_NOT_FOUND)
+
+    try:
+        result = ensure_markaz_summaries(layer, governorate_code)
+        summaries = RiskMarkazSummary.objects.filter(
+            layer_id=layer.pk,
+            governorate_code__iexact=governorate_code,
+        ).order_by("markaz_name_en", "markaz_code")
+        rows = [
+            {
+                "markaz_code": row.markaz_code,
+                "markaz_name_en": row.markaz_name_en,
+                "markaz_name_ar": row.markaz_name_ar,
+                "governorate_code": row.governorate_code,
+                "pixel_count": row.pixel_count,
+                "mean_value": row.mean_value,
+                "risk_class": row.risk_class,
+                "risk_label_en": row.risk_label_en,
+                "risk_label_ar": row.risk_label_ar,
+                "risk_color": row.risk_color,
+            }
+            for row in summaries
+        ]
+        return Response({
+            "layer_id": layer.pk,
+            "governorate_code": governorate_code,
+            "count": len(rows),
+            "cached": result["cached"],
+            "results": rows,
+        })
+    except FileNotFoundError as exc:
+        return Response({"error": str(exc)}, status=status.HTTP_404_NOT_FOUND)
+    except Exception as exc:
+        return Response({"error": str(exc)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
 @api_view(["GET"])
 def risk_available_scenarios(request):
