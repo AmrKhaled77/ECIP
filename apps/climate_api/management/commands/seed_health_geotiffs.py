@@ -1,4 +1,4 @@
-# python manage.py seed_health_geotiffs --root "C:\Users\user\coding\Collage courses\graduation project\Final_Data_To Be Uploaded\health" --model climate_api.RiskGeotiffLayer
+ #python manage.py seed_health_geotiffs --root "C:\Users\user\coding\Collage courses\graduation project\Final_Data_To Be Uploaded\health" --model climate_api.RiskGeotiffLayer
 """
 Django management command: seed health GeoTIFF layers into RiskGeotiffLayer,
 producing rows in the same shape as your UI uploads (phase 2 / user_upload).

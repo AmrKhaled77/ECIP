@@ -17,17 +17,21 @@ def _managed_raster_paths(base_dir):
 
 def resolve_managed_raster_path(raw_path):
     project_root, allowed_roots = _managed_raster_paths(str(settings.BASE_DIR))
-    if str(raw_path).startswith("uploads") :
-        path_arr= str(raw_path )
-        candidate = Path( path_arr)
+    raw = str(raw_path or "").strip()
+    if not raw:
+        return None, "missing"
 
-    else:
-        path_arr= str(raw_path or "").split("\\uploads")[1]
-        candidate = Path( "uploads"+ path_arr)
+    # Raster paths may be stored as relative paths or as absolute paths from
+    # another OS. Re-anchor them at this project only after the uploads folder.
+    parts = [part for part in raw.replace("\\", "/").split("/") if part not in ("", ".")]
+    uploads_index = next(
+        (index for index, part in enumerate(parts) if part.lower() == "uploads"),
+        None,
+    )
+    if uploads_index is None:
+        return None, "outside_allowed_roots"
 
-    if not candidate.is_absolute():
-        candidate = project_root / candidate
-    print("🚀 ~ resolve_managed_raster_path ~ candidate:", candidate)
+    candidate = project_root.joinpath(*parts[uploads_index:])
 
     try:
         resolved = candidate.resolve(strict=True)
@@ -156,4 +160,3 @@ def list_layers_payload(queryset, limit, serializer, **metadata):
         "layers": [serializer(layer) for layer in queryset[:limit]],
         **metadata,
     }
-
