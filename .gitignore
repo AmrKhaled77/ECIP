@@ -33,3 +33,5 @@ Thumbs.db
 uploads/
 repomix-output.xml
 .env.example
+
+dumb

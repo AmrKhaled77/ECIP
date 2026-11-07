@@ -1,5 +1,7 @@
 """Risk layer catalog — list and retrieve GeoTIFF layers."""
 
+import logging
+
 from django.conf import settings
 from django.db.models import Count
 from django.http import HttpResponse, JsonResponse
@@ -30,6 +32,8 @@ from .governorate_summaries import ensure_governorate_summaries
 from .markaz_summaries import ensure_markaz_summaries
 from ...models.risk import RiskGeotiffLayer, RiskGovernorateSummary
 
+
+logger = logging.getLogger(__name__)
 
 
 
@@ -104,12 +108,12 @@ def risk_raster_preview_png(request, layer_id):
     try:
         layer = RiskGeotiffLayer.objects.get(id=layer_id)
     except RiskGeotiffLayer.DoesNotExist:
-        return json_error("Layer not found.", status=404)
+        return json_error("Layer not found not match id {0}.".format(layer_id), status=404)
 
     raster_path, path_error = resolve_managed_raster_path(layer.raster_file_path)
-    print("🚀 ~ risk_raster_preview_png ~ layer.filePath", layer.raster_file_path)
+    print("🚀 ~ risk_raster_preview_png ~ raster_path:", raster_path)
     if path_error:
-        return json_error("Raster file not found.", status=404, layer_id=layer.id)
+        return json_error("Raster file not found. wrong path: {0}".format(layer.raster_file_path), status=404, layer_id=layer.id)
 
     try:
         import io
@@ -190,6 +194,9 @@ def risk_raster_preview_png(request, layer_id):
         return response
 
     except Exception:
+        logger.exception(
+            "Could not build risk raster preview for layer %s.", layer.id
+        )
         return json_error(
             "Could not build risk raster preview.", status=500, layer_id=layer.id
         )
