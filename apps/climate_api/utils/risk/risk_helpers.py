@@ -15,17 +15,20 @@ def _managed_raster_paths(base_dir):
     )
     return project_root, allowed_roots
 
+
 def resolve_managed_raster_path(raw_path):
     project_root, allowed_roots = _managed_raster_paths(str(settings.BASE_DIR))
-    raw = str(raw_path or "").strip()
-    if not raw:
+    normalized = str(raw_path or "").strip().replace("\\", "/")
+    if not normalized:
         return None, "missing"
 
-    # Raster paths may be stored as relative paths or as absolute paths from
-    # another OS. Re-anchor them at this project only after the uploads folder.
-    parts = [part for part in raw.replace("\\", "/").split("/") if part not in ("", ".")]
+    # Raster paths have been stored both relative to BASE_DIR and as absolute
+    # Windows paths. Normalize either format by taking the path from the
+    # managed uploads directory onward; this also works when the stored path
+    # uses POSIX separators on Windows.
+    parts = [part for part in normalized.split("/") if part]
     uploads_index = next(
-        (index for index, part in enumerate(parts) if part.lower() == "uploads"),
+        (index for index, part in enumerate(parts) if part.casefold() == "uploads"),
         None,
     )
     if uploads_index is None:
@@ -35,8 +38,10 @@ def resolve_managed_raster_path(raw_path):
 
     try:
         resolved = candidate.resolve(strict=True)
-    except FileNotFoundError:
+    except (FileNotFoundError, NotADirectoryError):
         return None, "missing"
+    except (OSError, RuntimeError, ValueError):
+        return None, "invalid_path"
 
     if not any(resolved == root or root in resolved.parents for root in allowed_roots):
         return None, "outside_allowed_roots"

@@ -3,8 +3,8 @@ Django base settings for ECIP project.
 """
 
 import os
-import sys
 from pathlib import Path
+from importlib.util import find_spec
 from dotenv import load_dotenv
 
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
@@ -13,11 +13,18 @@ load_dotenv(BASE_DIR / '.env')
 
 # GeoDjango Windows DLL setup (GDAL & GEOS)
 if os.name == 'nt':
+    osgeo4w_bin = os.environ.get('OSGEO4W_BIN')
+    if osgeo4w_bin:
+        os.environ['PATH'] = os.pathsep.join(
+            path for path in (osgeo4w_bin, os.environ.get('PATH', '')) if path
+        )
+
     gdal_lib = os.environ.get('GDAL_LIBRARY_PATH')
     geos_lib = os.environ.get('GEOS_LIBRARY_PATH')
 
     if not (gdal_lib and os.path.exists(gdal_lib)):
-        gdal_candidates = [
+        gdal_candidates = list(Path(osgeo4w_bin).glob('gdal*.dll')) if osgeo4w_bin else []
+        gdal_candidates += [
             # PostgreSQL PostGIS bundle
             r"C:\Program Files\PostgreSQL\18\bin\libgdal-35.dll",
             r"C:\Program Files\PostgreSQL\17\bin\libgdal-34.dll",
@@ -29,11 +36,12 @@ if os.name == 'nt':
         ]
         for candidate in gdal_candidates:
             if os.path.exists(candidate):
-                gdal_lib = candidate
+                gdal_lib = str(candidate)
                 break
 
     if not (geos_lib and os.path.exists(geos_lib)):
-        geos_candidates = [
+        geos_candidates = list(Path(osgeo4w_bin).glob('geos_c*.dll')) if osgeo4w_bin else []
+        geos_candidates += [
             # PostgreSQL PostGIS bundle
             r"C:\Program Files\PostgreSQL\18\bin\libgeos_c.dll",
             r"C:\Program Files\PostgreSQL\17\bin\libgeos_c.dll",
@@ -45,8 +53,24 @@ if os.name == 'nt':
         ]
         for candidate in geos_candidates:
             if os.path.exists(candidate):
-                geos_lib = candidate
+                geos_lib = str(candidate)
                 break
+
+    # Rasterio's Windows wheel bundles GDAL and GEOS under rasterio.libs.
+    # Use those libraries when system paths do not provide both dependencies.
+    if not (gdal_lib and os.path.exists(gdal_lib)) or not (geos_lib and os.path.exists(geos_lib)):
+        rasterio_spec = find_spec('rasterio')
+        if rasterio_spec and rasterio_spec.origin:
+            rasterio_libs = Path(rasterio_spec.origin).resolve().parent.parent / 'rasterio.libs'
+            if rasterio_libs.is_dir():
+                gdal_libraries = sorted(rasterio_libs.glob('*gdal*.dll'))
+                geos_libraries = sorted(rasterio_libs.glob('geos_c*.dll'))
+                if not (gdal_lib and os.path.exists(gdal_lib)) and gdal_libraries:
+                    gdal_lib = str(gdal_libraries[0])
+                if not (geos_lib and os.path.exists(geos_lib)) and geos_libraries:
+                    geos_lib = str(geos_libraries[0])
+                if (gdal_libraries or geos_libraries) and str(rasterio_libs) not in os.environ.get('PATH', ''):
+                    os.environ['PATH'] = str(rasterio_libs) + os.pathsep + os.environ.get('PATH', '')
 
     if gdal_lib and os.path.exists(gdal_lib):
         GDAL_LIBRARY_PATH = gdal_lib

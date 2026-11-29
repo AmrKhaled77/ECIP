@@ -111,7 +111,6 @@ def risk_raster_preview_png(request, layer_id):
         return json_error("Layer not found not match id {0}.".format(layer_id), status=404)
 
     raster_path, path_error = resolve_managed_raster_path(layer.raster_file_path)
-    print("🚀 ~ risk_raster_preview_png ~ raster_path:", raster_path)
     if path_error:
         return json_error("Raster file not found. wrong path: {0}".format(layer.raster_file_path), status=404, layer_id=layer.id)
 
