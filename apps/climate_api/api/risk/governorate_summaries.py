@@ -200,10 +200,54 @@ def _governorate_identity(feature):
 
     return fallback_code, name_ar or fallback_name, name_en or fallback_name
 
+def _ramp(count):
+    """`count` colours from green to red, for classes that have no colour of their own."""
+    if count <= 1:
+        return COLORS[:1]
+    stops = [tuple(int(color[i:i + 2], 16) for i in (1, 3, 5)) for color in COLORS]
+    colors = []
+    for k in range(count):
+        position = k / (count - 1) * (len(stops) - 1)
+        low = min(int(position), len(stops) - 2)
+        fraction = position - low
+        rgb = (round(a + (b - a) * fraction) for a, b in zip(stops[low], stops[low + 1]))
+        colors.append("#%02x%02x%02x" % tuple(rgb))
+    return colors
+
+
+def _classes_from_layer(items):
+    """The layer's own classes, whatever their number. None if they can't be read."""
+    try:
+        parsed = sorted(
+            (
+                {"min": float(item["min"]), "max": float(item["max"]), "item": item}
+                for item in items
+            ),
+            key=lambda entry: entry["min"],
+        )
+    except (KeyError, TypeError, ValueError):
+        return None
+
+    palette = _ramp(len(parsed))
+    classes = []
+    for index, entry in enumerate(parsed):
+        item = entry["item"]
+        number = index + 1
+        classes.append({
+            "class": number,
+            "min": entry["min"],
+            "max": entry["max"],
+            "label_ar": item.get("label_ar") or f"الفئة {number}",
+            "label_en": item.get("label_en") or item.get("label") or f"Class {number}",
+            "color": item.get("color") or palette[index],
+        })
+    return classes
+
 
 def _get_classes(layer):
     existing = layer.classification_json
 
+    # Exactly 5 classes keep the standard Very Low ... Very High labels and colours.
     if isinstance(existing, list) and len(existing) == 5:
         try:
             return [
@@ -219,6 +263,12 @@ def _get_classes(layer):
             ]
         except (KeyError, TypeError, ValueError):
             pass
+
+    # Any other number of classes: use the layer's own, so this matches its legend.
+    if isinstance(existing, list) and existing:
+        classes = _classes_from_layer(existing)
+        if classes:
+            return classes
 
     minimum = layer.scaled_min
     maximum = layer.scaled_max
@@ -249,7 +299,39 @@ def _get_classes(layer):
     ]
 
 
+def _is_discrete(classes):
+    """True when every class is a single value (min == max), e.g. an index raster of 0, 1, 2, ..."""
+    return all(item["min"] == item["max"] for item in classes)
+
+
+def _half_gap(classes):
+    centers = sorted(item["min"] for item in classes)
+    gaps = [b - a for a, b in zip(centers, centers[1:]) if b > a]
+    return min(gaps) / 2 if gaps else 0.5
+
+
+def _discrete_counts(values, classes):
+    """Pixels per single-value class: each pixel goes to the nearest class value."""
+    counts = [0] * len(classes)
+    if values.size == 0:
+        return counts
+
+    centers = np.array([item["min"] for item in classes], dtype="float64")
+    order = np.argsort(centers)
+    ordered = centers[order]
+    midpoints = (ordered[:-1] + ordered[1:]) / 2
+    nearest = np.digitize(values, midpoints)
+    close = np.abs(values - ordered[nearest]) <= _half_gap(classes)
+
+    for position, count in enumerate(np.bincount(nearest[close], minlength=len(classes))):
+        counts[int(order[position])] = int(count)
+    return counts
+
+
 def _class_for_value(value, classes):
+    if _is_discrete(classes):
+        return min(classes, key=lambda item: abs(item["min"] - value))
+
     for index, item in enumerate(classes):
         minimum = item["min"]
         maximum = item["max"]
@@ -265,28 +347,32 @@ def _class_for_value(value, classes):
 
 def _class_distribution(values, classes):
     total = len(values)
-    result = []
 
-    for index, item in enumerate(classes):
-        minimum = item["min"]
-        maximum = item["max"]
+    if _is_discrete(classes):
+        counts = _discrete_counts(values, classes)
+    else:
+        counts = []
+        for index, item in enumerate(classes):
+            minimum = item["min"]
+            maximum = item["max"]
 
-        if index == len(classes) - 1:
-            count = int(np.count_nonzero(
-                (values >= minimum) & (values <= maximum)
-            ))
-        else:
-            count = int(np.count_nonzero(
-                (values >= minimum) & (values < maximum)
-            ))
+            if index == len(classes) - 1:
+                counts.append(int(np.count_nonzero(
+                    (values >= minimum) & (values <= maximum)
+                )))
+            else:
+                counts.append(int(np.count_nonzero(
+                    (values >= minimum) & (values < maximum)
+                )))
 
-        result.append({
+    return [
+        {
             **item,
             "count": count,
             "percent": round(count / total * 100, 2) if total else 0,
-        })
-
-    return result
+        }
+        for item, count in zip(classes, counts)
+    ]
 
 
 def generate_governorate_summaries(layer):
