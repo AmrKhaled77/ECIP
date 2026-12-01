@@ -4,6 +4,7 @@ from rest_framework.decorators import api_view
 from rest_framework.response import Response
 from rest_framework import status
 
+from apps.climate_api.api.climate.palettes import get_climate_metric_colors
 from apps.climate_api.models import (
     ClimateObservation,
     ProtectedAreaClimateObservation,
@@ -29,6 +30,7 @@ def latest_climate_map(request):
         month=month,
     ).order_by("governorate__name_ar")
 
+    colors = get_climate_metric_colors(variable_code)
     data = []
     for obs in qs:
         data.append({
@@ -44,6 +46,7 @@ def latest_climate_map(request):
             "year": obs.year,
             "month": obs.month,
             "source": obs.source,
+            "colors": colors,
         })
 
     return Response(data)
@@ -68,6 +71,7 @@ def latest_protected_area_climate_map(request):
         month=month,
     ).order_by("protected_area__name_ar")
 
+    colors = get_climate_metric_colors(variable_code)
     data = []
     for obs in qs:
         data.append({
@@ -83,6 +87,7 @@ def latest_protected_area_climate_map(request):
             "year": obs.year,
             "month": obs.month,
             "source": obs.source,
+            "colors": colors,
         })
 
     return Response(data)
@@ -188,6 +193,7 @@ def future_climate_map(request):
         ).annotate(value=Avg("value")).order_by("geography_name_ar", "geography_code")
         aggregated = True
 
+    colors = get_climate_metric_colors(variable_code)
     data = []
     for obs in rows:
         if aggregated:
@@ -210,6 +216,7 @@ def future_climate_map(request):
                 "source": "climate ensemble average",
                 "method": _ensemble_method(model_name, ensemble_member),
                 "data_quality": "ensemble_mean",
+                "colors": colors,
             })
         else:
             data.append({
@@ -233,6 +240,7 @@ def future_climate_map(request):
                 "source": obs.source,
                 "method": obs.method,
                 "data_quality": obs.data_quality,
+                "colors": colors,
             })
 
     return Response(data)
@@ -312,6 +320,7 @@ def future_heat_days_map(request):
         key = (row["geography_type"], row["geography_code"])
         grouped.setdefault(key, []).append(row)
 
+    colors = get_climate_metric_colors("heat_days_over_threshold")
     data = []
     for rows in grouped.values():
         first = rows[0]
@@ -340,6 +349,7 @@ def future_heat_days_map(request):
             "hour": None,
             "method": f"Derived daily threshold counts; {_ensemble_method(model_name, ensemble_member)}",
             "data_quality": "derived_indicator_from_daily",
+            "colors": colors,
         })
 
     return Response(data)
