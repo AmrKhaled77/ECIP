@@ -26,7 +26,7 @@ from apps.climate_api.services.availability_catalog import (
     refresh_future_series,
     refresh_historical_scope,
 )
-from apps.climate_api.api.auth.permissions import IsAdminOrSuperAdmin
+from apps.climate_api.api.auth.permissions import IsAdminOrSuperAdmin, user_role
 from apps.climate_api.services.upload_history import record_file_upload
 from .netcdf_core import (  # لو مش جوه package خليها: from netcdf_core import
     build_converter,
@@ -435,6 +435,7 @@ def _save_import_history_rows(
 
     history.rows_imported = row_number
     history.is_imported = row_number > 0
+    history.is_active = row_number > 0
     history.imported_at = now
     history.import_metadata_json = {
         "target": target,
@@ -449,9 +450,227 @@ def _save_import_history_rows(
         "variable_codes": variable_codes,
     }
     history.save(update_fields=[
-        "is_imported", "rows_imported", "imported_at", "import_metadata_json",
+        "is_imported", "is_active", "rows_imported", "imported_at", "import_metadata_json",
     ])
     return history.rows_imported
+
+
+def _queue_netcdf_import_for_approval(filename, data, user):
+    with transaction.atomic():
+        upload = UploadHistory.objects.select_for_update().filter(
+            upload_type=UploadHistory.UploadType.CLIMATE_NETCDF,
+            stored_filename=filename,
+            user=user,
+        ).first()
+        if upload is None:
+            raise ValueError("You can only import a NetCDF file that you uploaded.")
+        if upload.is_imported or upload.is_active:
+            raise ValueError("This NetCDF upload has already been imported.")
+        if upload.import_metadata_json.get("approval_status") == "pending":
+            raise ValueError("This NetCDF upload is already waiting for approval.")
+
+        pending_request = dict(data)
+        pending_request.pop("all", None)
+        pending_request.pop("filenames", None)
+        pending_request.pop("dry_run", None)
+        pending_request.pop("include_rows", None)
+        pending_request["filename"] = filename
+        upload.is_active = False
+        upload.import_metadata_json = {
+            "approval_status": "pending",
+            "pending_import": pending_request,
+        }
+        upload.save(update_fields=["is_active", "import_metadata_json"])
+
+    return {"filename": filename, "status": "pending_approval", "rows_processed": 0}
+
+
+def approve_pending_netcdf_upload(upload, approved_by):
+    if not upload_storage.exists(upload.stored_filename):
+        raise ValueError("The uploaded NetCDF file is no longer available on the server.")
+    pending_request = upload.import_metadata_json.get("pending_import")
+    if not isinstance(pending_request, dict):
+        raise ValueError("The pending NetCDF import request is missing.")
+
+    data = dict(pending_request)
+    data["filename"] = upload.stored_filename
+    data.pop("dry_run", None)
+    delete_after = bool(data.pop("delete_after", False))
+
+    governorates = list(Governorate.objects.exclude(lat__isnull=True).exclude(lon__isnull=True))
+    if not governorates:
+        raise ValueError("No governorates with latitude and longitude are available.")
+    all_vars = list(ClimateVariable.objects.all())
+    vars_by_param = {v.source_parameter.lower(): v for v in all_vars if v.source_parameter}
+    vars_by_code = {v.code: v for v in all_vars}
+    result = _import_one(
+        upload.stored_filename,
+        data,
+        governorates,
+        vars_by_param,
+        vars_by_code,
+        timezone.now(),
+    )
+    if result.get("status") != "success":
+        raise ValueError(result.get("error") or "The NetCDF import could not be approved.")
+    if result.get("rows_processed", 0) < 1:
+        raise ValueError("The reviewed NetCDF upload has no rows to import.")
+
+    upload.refresh_from_db()
+    upload.import_metadata_json = {
+        **upload.import_metadata_json,
+        "approval_status": "approved",
+        "approved_by": approved_by.get_username(),
+    }
+    upload.save(update_fields=["import_metadata_json"])
+    if delete_after:
+        transaction.on_commit(
+            lambda: upload_storage.delete(upload.stored_filename)
+            if upload_storage.exists(upload.stored_filename)
+            else None
+        )
+    return result
+
+
+def preview_pending_netcdf_upload(upload):
+    """Rebuild the exact staged NetCDF rows without writing climate records."""
+    if not upload_storage.exists(upload.stored_filename):
+        raise ValueError("The uploaded NetCDF file is no longer available on the server.")
+    pending_request = upload.import_metadata_json.get("pending_import")
+    if not isinstance(pending_request, dict):
+        raise ValueError("The pending NetCDF import request is missing.")
+
+    data = dict(pending_request)
+    data.update({
+        "filename": upload.stored_filename,
+        "dry_run": True,
+        "include_rows": True,
+        "delete_after": False,
+    })
+    governorates = list(Governorate.objects.exclude(lat__isnull=True).exclude(lon__isnull=True))
+    if not governorates:
+        raise ValueError("No governorates with latitude and longitude are available.")
+    all_vars = list(ClimateVariable.objects.all())
+    vars_by_param = {v.source_parameter.lower(): v for v in all_vars if v.source_parameter}
+    vars_by_code = {v.code: v for v in all_vars}
+    result = _import_one(
+        upload.stored_filename,
+        data,
+        governorates,
+        vars_by_param,
+        vars_by_code,
+        timezone.now(),
+    )
+    if result.get("status") != "dry_run":
+        raise ValueError(result.get("error") or "The NetCDF preview could not be prepared.")
+
+    planned_codes = {variable["code"] for variable in result.get("variables", [])}
+    edits, deleted = _prepare_review_changes(
+        data.get("row_edits", []),
+        data.get("deleted_row_ids", []),
+        result["target"],
+        result["resolution"],
+        planned_codes,
+    )
+    governorates_by_code = {governorate.code: governorate for governorate in governorates}
+    rows = []
+    for row_id, original in enumerate(result.get("preview_rows", []), start=1):
+        if row_id in deleted:
+            continue
+        row = dict(original)
+        edit = edits.get(row_id)
+        if edit:
+            if edit["variable"] != row.get("variable"):
+                raise ValueError(f"Reviewed row {row_id} no longer matches its variable")
+            year, month, day, hour, value = _validate_reviewed_period(
+                row_id,
+                edit["changes"].get("year", row.get("year")),
+                edit["changes"].get("month", row.get("month")),
+                edit["changes"].get("day", row.get("day")),
+                edit["changes"].get("hour", row.get("hour")),
+                edit["changes"].get("value", row.get("value")),
+                result["target"],
+                result["resolution"],
+            )
+            row.update(year=year, month=month, day=day, hour=hour, value=value)
+        rows.append((row_id, row))
+
+    if max([0, *edits.keys(), *deleted]) > len(result.get("preview_rows", [])):
+        raise ValueError("A reviewed row no longer exists in the uploaded file.")
+
+    if result["target"] == "historical":
+        columns = [
+            ("record_id", "Record ID"),
+            ("geography_code", "Governorate code"),
+            ("geography_name", "Governorate"),
+            ("variable_code", "Variable"),
+            ("year", "Year"),
+            ("month", "Month"),
+            ("value", "Value"),
+            ("unit", "Unit"),
+            ("source", "Source"),
+            ("data_mode", "Data mode"),
+        ]
+    else:
+        columns = [
+            ("record_id", "Record ID"),
+            ("geography_code", "Governorate code"),
+            ("geography_name", "Governorate"),
+            ("variable_code", "Variable"),
+            ("year", "Year"),
+            ("month", "Month"),
+            ("day", "Day"),
+            ("hour", "Hour"),
+            ("value", "Value"),
+            ("unit", "Unit"),
+            ("scenario", "Scenario"),
+            ("model_name", "Model"),
+            ("ensemble_member", "Ensemble member"),
+            ("temporal_resolution", "Resolution"),
+            ("source", "Source"),
+        ]
+
+    display_rows = []
+    for row_id, row in rows:
+        if result["target"] == "historical":
+            governorate = governorates_by_code.get(row.get("governorate"))
+            display_row = {
+                "record_id": None,
+                "geography_code": row.get("governorate"),
+                "geography_name": governorate.name_en if governorate else None,
+                "variable_code": row.get("variable"),
+                "year": row.get("year"),
+                "month": row.get("month"),
+                "value": row.get("value"),
+                "unit": next((v["db_unit"] for v in result.get("variables", []) if v["code"] == row.get("variable")), None),
+                "source": row.get("source"),
+                "data_mode": row.get("data_mode"),
+            }
+        else:
+            display_row = {
+                "record_id": None,
+                "geography_code": row.get("geography_code"),
+                "geography_name": row.get("geography_name_en"),
+                "variable_code": row.get("variable"),
+                "year": row.get("year"),
+                "month": row.get("month"),
+                "day": row.get("day"),
+                "hour": row.get("hour"),
+                "value": row.get("value"),
+                "unit": row.get("unit"),
+                "scenario": row.get("scenario"),
+                "model_name": row.get("model_name"),
+                "ensemble_member": row.get("ensemble_member"),
+                "temporal_resolution": row.get("temporal_resolution"),
+                "source": row.get("source"),
+            }
+        display_rows.append({"row_number": row_id, **display_row})
+
+    metadata = {
+        key: result.get(key)
+        for key in ("target", "resolution", "years", "metadata_used", "variables", "warnings")
+    }
+    return columns, display_rows, metadata
 
 
 def _import_one(filename, data, governorates, vars_by_param, vars_by_code, now):
@@ -832,18 +1051,35 @@ def import_netcdf_to_db(request):
     all_vars = list(ClimateVariable.objects.all())
     vars_by_param = {v.source_parameter.lower(): v for v in all_vars if v.source_parameter}
     vars_by_code = {v.code: v for v in all_vars}
+    is_admin = user_role(request.user) == "admin"
+    dry_run = bool(data.get("dry_run"))
     results = []
     for fname in filenames:
         try:
-            # كل ملف في transaction مستقلة: فشل ملف ما بيوقفش الباقي
-            results.append(_import_one(fname, data, governorates, vars_by_param, vars_by_code, timezone.now()))
+            if is_admin:
+                if dry_run:
+                    owned_upload = UploadHistory.objects.filter(
+                        upload_type=UploadHistory.UploadType.CLIMATE_NETCDF,
+                        stored_filename=fname,
+                        user=request.user,
+                    ).exists()
+                    if not owned_upload:
+                        raise ValueError("You can only inspect a NetCDF file that you uploaded.")
+                    results.append(_import_one(
+                        fname, data, governorates, vars_by_param, vars_by_code, timezone.now()
+                    ))
+                else:
+                    results.append(_queue_netcdf_import_for_approval(fname, data, request.user))
+            else:
+                # Each file is isolated so a bad file does not stop the batch.
+                results.append(_import_one(fname, data, governorates, vars_by_param, vars_by_code, timezone.now()))
         except ValueError as e:          # أخطاء متوقعة برسائل واضحة
             results.append({"filename": fname, "status": "error", "error": str(e)})
         except Exception:
             logger.exception("NetCDF import failed for %s", fname)
             results.append({"filename": fname, "status": "error", "error": "Failed to import file"})
 
-    ok = [r for r in results if r["status"] in ("success", "dry_run")]
+    ok = [r for r in results if r["status"] in ("success", "dry_run", "pending_approval")]
     status_code = 200 if ok else 400
     return Response({
         "status": "success" if len(ok) == len(results) else ("partial" if ok else "error"),

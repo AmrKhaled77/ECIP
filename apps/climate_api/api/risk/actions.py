@@ -19,7 +19,7 @@ from rest_framework.decorators import api_view, parser_classes
 from rest_framework.parsers import FormParser, MultiPartParser
 from rest_framework.response import Response
 
-from apps.climate_api.api.auth.permissions import can_upload
+from apps.climate_api.api.auth.permissions import can_upload, is_super_admin
 from apps.climate_api.services.upload_history import record_file_upload, risk_layer_history_row
 
 logger = logging.getLogger(__name__)
@@ -266,7 +266,7 @@ def delete_risk_raster_layer(request, layer_id: int):
 
 @api_view(["POST"])
 def publish_risk_raster_layer(request, layer_id: int):
-    if not _user_can_manage(request):
+    if not is_super_admin(getattr(request, "user", None)):
         return _forbidden()
 
     M, layer = _get_layer(layer_id)
@@ -312,7 +312,7 @@ def publish_risk_raster_layer(request, layer_id: int):
 @api_view(["POST"])
 @parser_classes([MultiPartParser, FormParser])
 def replace_risk_raster_layer(request, layer_id: int):
-    if not _user_can_manage(request):
+    if not is_super_admin(getattr(request, "user", None)):
         return _forbidden()
 
     M, layer = _get_layer(layer_id)
@@ -386,6 +386,8 @@ def replace_risk_raster_layer(request, layer_id: int):
                 reference_id=layer_id,
                 is_replacement=True,
                 is_imported=True,
+                is_active=True,
+                import_metadata={"approval_status": "approved"},
                 rows=[risk_layer_history_row(layer)],
             )
     except Exception:

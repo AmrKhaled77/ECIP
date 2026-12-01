@@ -9,7 +9,7 @@ from apps.climate_api.models import UploadHistory, UploadHistoryRow
 def record_file_upload(
     *, user, upload_type, original_filename, stored_filename, reference_id=None,
     is_replacement=False, rows=None, is_imported=False, imported_at=None,
-    import_metadata=None,
+    import_metadata=None, is_active=False,
 ):
     display_name = " ".join(part for part in (user.first_name, user.last_name) if part).strip()
     rows = rows or []
@@ -26,6 +26,7 @@ def record_file_upload(
         reference_id=reference_id,
         is_replacement=is_replacement,
         is_imported=is_imported,
+        is_active=is_active,
         rows_imported=len(rows),
         imported_at=imported_at,
         import_metadata_json=import_metadata or {},

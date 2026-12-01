@@ -24,6 +24,7 @@ class UploadHistory(models.Model):
     is_replacement = models.BooleanField(default=False)
     uploaded_at = models.DateTimeField(auto_now_add=True)
     is_imported = models.BooleanField(default=False)
+    is_active = models.BooleanField(default=False)
     rows_imported = models.PositiveBigIntegerField(default=0)
     imported_at = models.DateTimeField(null=True, blank=True)
     import_metadata_json = models.JSONField(default=dict)

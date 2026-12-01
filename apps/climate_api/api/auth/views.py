@@ -1,9 +1,13 @@
+import logging
+
 from django.contrib.auth import authenticate, get_user_model, login, logout, update_session_auth_hash
 from django.contrib.auth.models import Group
 from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
+from django.db.models import Q
 from django.middleware.csrf import get_token
+from django.utils import timezone
 from django.views.decorators.csrf import ensure_csrf_cookie
 from rest_framework import status
 from rest_framework.decorators import api_view, permission_classes
@@ -21,6 +25,8 @@ from .permissions import (
     user_role,
 )
 from apps.climate_api.models import UploadHistory
+
+logger = logging.getLogger(__name__)
 
 
 def _user_payload(user):
@@ -120,8 +126,8 @@ def upload_history_view(request):
         return Response({"error": "Upload history is available to administrators only."}, status=status.HTTP_403_FORBIDDEN)
 
     uploads = UploadHistory.objects.select_related("user").filter(
-        is_imported=True,
-    ).order_by("-imported_at", "-pk")
+        Q(is_imported=True) | Q(import_metadata_json__approval_status__in=["pending", "declined"]),
+    ).order_by("-uploaded_at", "-pk")
     if role == "admin":
         uploads = uploads.filter(user=request.user)
 
@@ -153,6 +159,9 @@ def upload_history_view(request):
                 "is_replacement": item.is_replacement,
                 "rows_imported": item.rows_imported,
                 "imported_at": item.imported_at,
+                "is_imported": item.is_imported,
+                "is_active": item.is_active,
+                "approval_status": item.import_metadata_json.get("approval_status", "approved" if item.is_active else "pending"),
             }
             for item in items
         ],
@@ -166,23 +175,27 @@ def upload_history_rows_view(request, upload_id):
     if role not in {"admin", "super_admin"}:
         return Response({"error": "Upload history is available to administrators only."}, status=status.HTTP_403_FORBIDDEN)
 
-    uploads = UploadHistory.objects.filter(pk=upload_id, is_imported=True)
+    uploads = UploadHistory.objects.filter(pk=upload_id).filter(
+        Q(is_imported=True) | Q(import_metadata_json__approval_status="pending"),
+    )
     if role == "admin":
         uploads = uploads.filter(user=request.user)
     upload = uploads.first()
     if upload is None:
         return Response({"error": "Upload history record not found."}, status=status.HTTP_404_NOT_FOUND)
 
+    is_pending = (
+        not upload.is_imported
+        and upload.import_metadata_json.get("approval_status") == "pending"
+    )
+    if is_pending and role != "super_admin":
+        return Response({"error": "Only the super admin can review pending upload data."}, status=status.HTTP_404_NOT_FOUND)
+
     try:
         page = max(1, int(request.query_params.get("page", 1)))
     except (TypeError, ValueError):
         page = 1
     page_size = 100
-    rows = upload.rows.all()
-    total = rows.count()
-    pages = (total + page_size - 1) // page_size
-    start = (page - 1) * page_size
-    items = rows[start:start + page_size]
 
     if upload.upload_type == UploadHistory.UploadType.RISK_GEOTIFF:
         columns = [
@@ -239,6 +252,48 @@ def upload_history_rows_view(request, upload_id):
             ("source", "Source"),
         ]
 
+    preview_metadata = None
+    if is_pending:
+        try:
+            if upload.upload_type == UploadHistory.UploadType.RISK_GEOTIFF:
+                from apps.climate_api.api.risk.upload import pending_risk_upload_history_row
+
+                preview_rows = [{
+                    "row_number": 1,
+                    **pending_risk_upload_history_row(upload),
+                }]
+                pending_layer = upload.import_metadata_json.get("pending_risk_layer")
+                pending_values = pending_layer.get("values") if isinstance(pending_layer, dict) else None
+                risk_metadata = pending_values.get("metadata_json") if isinstance(pending_values, dict) else None
+                preview_metadata = risk_metadata if isinstance(risk_metadata, dict) else None
+            elif upload.upload_type == UploadHistory.UploadType.CLIMATE_NETCDF:
+                from apps.climate_api.api.climate.uploads import preview_pending_netcdf_upload
+
+                preview_columns, preview_rows, preview_metadata = preview_pending_netcdf_upload(upload)
+                columns = preview_columns
+            else:
+                return Response({"error": "This upload type cannot be previewed."}, status=status.HTTP_400_BAD_REQUEST)
+        except ValueError as exc:
+            return Response({"error": str(exc)}, status=status.HTTP_409_CONFLICT)
+        except Exception:
+            logger.exception("Could not prepare preview for pending upload %s.", upload_id)
+            return Response({"error": "Could not prepare the upload preview."}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+        total = len(preview_rows)
+        start = (page - 1) * page_size
+        items = preview_rows[start:start + page_size]
+        serialized_rows = items
+    else:
+        rows = upload.rows.all()
+        total = rows.count()
+        start = (page - 1) * page_size
+        items = rows[start:start + page_size]
+        serialized_rows = [
+            {"row_number": item.row_number, **item.row_data}
+            for item in items
+        ]
+
+    pages = (total + page_size - 1) // page_size
     return Response({
         "upload": {
             "id": upload.pk,
@@ -249,16 +304,102 @@ def upload_history_rows_view(request, upload_id):
             "rows_imported": upload.rows_imported,
             "imported_at": upload.imported_at,
             "is_replacement": upload.is_replacement,
+            "is_pending_approval": is_pending,
+            "approval_status": upload.import_metadata_json.get(
+                "approval_status", "approved" if upload.is_active else "pending"
+            ),
         },
         "columns": [{"key": key, "label": label} for key, label in columns],
+        "preview_metadata": preview_metadata,
         "total": total,
         "page": page,
         "page_size": page_size,
         "pages": pages,
-        "results": [
-            {"row_number": item.row_number, **item.row_data}
-            for item in items
-        ],
+        "results": serialized_rows,
+    })
+
+
+@api_view(["GET"])
+@permission_classes([IsSuperAdmin])
+def upload_history_raster_preview_view(request, upload_id):
+    upload = UploadHistory.objects.filter(
+        pk=upload_id,
+        upload_type=UploadHistory.UploadType.RISK_GEOTIFF,
+        is_imported=False,
+        import_metadata_json__approval_status="pending",
+    ).first()
+    if upload is None:
+        return Response({"error": "Pending risk upload not found."}, status=status.HTTP_404_NOT_FOUND)
+
+    from apps.climate_api.api.risk.upload import pending_risk_upload_preview_image
+
+    return pending_risk_upload_preview_image(upload)
+
+
+@api_view(["POST"])
+@permission_classes([IsSuperAdmin])
+def approve_upload_view(request, upload_id):
+    try:
+        with transaction.atomic():
+            upload = UploadHistory.objects.select_for_update().filter(pk=upload_id).first()
+            if upload is None:
+                return Response({"error": "Upload not found."}, status=status.HTTP_404_NOT_FOUND)
+            if upload.is_active or upload.import_metadata_json.get("approval_status") != "pending":
+                return Response({"error": "This upload is not awaiting approval."}, status=status.HTTP_400_BAD_REQUEST)
+
+            if upload.upload_type == UploadHistory.UploadType.RISK_GEOTIFF:
+                from apps.climate_api.api.risk.upload import approve_pending_risk_upload
+
+                layer = approve_pending_risk_upload(upload, request.user)
+                result = {"layer_id": layer.pk}
+            elif upload.upload_type == UploadHistory.UploadType.CLIMATE_NETCDF:
+                from apps.climate_api.api.climate.uploads import approve_pending_netcdf_upload
+
+                result = approve_pending_netcdf_upload(upload, request.user)
+            else:
+                return Response({"error": "This upload type cannot be approved."}, status=status.HTTP_400_BAD_REQUEST)
+
+            upload.refresh_from_db()
+            if not upload.is_active:
+                return Response({"error": "The upload did not become active after approval."}, status=status.HTTP_409_CONFLICT)
+    except ValueError as exc:
+        return Response({"error": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+    except Exception:
+        logger.exception("Could not approve upload %s.", upload_id)
+        return Response({"error": "Could not approve this upload."}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+    return Response({
+        "message": "Upload approved and activated.",
+        "upload_id": upload.pk,
+        "is_active": upload.is_active,
+        **result,
+    })
+
+
+@api_view(["POST"])
+@permission_classes([IsSuperAdmin])
+def decline_upload_view(request, upload_id):
+    with transaction.atomic():
+        upload = UploadHistory.objects.select_for_update().filter(pk=upload_id).first()
+        if upload is None:
+            return Response({"error": "Upload not found."}, status=status.HTTP_404_NOT_FOUND)
+        if upload.is_active or upload.import_metadata_json.get("approval_status") != "pending":
+            return Response({"error": "This upload is not awaiting approval."}, status=status.HTTP_400_BAD_REQUEST)
+
+        upload.is_active = False
+        upload.import_metadata_json = {
+            **upload.import_metadata_json,
+            "approval_status": "declined",
+            "declined_by": request.user.get_username(),
+            "declined_at": timezone.now().isoformat(),
+        }
+        upload.save(update_fields=["is_active", "import_metadata_json"])
+
+    return Response({
+        "message": "Upload declined.",
+        "upload_id": upload.pk,
+        "is_active": upload.is_active,
+        "approval_status": "declined",
     })
 
 
