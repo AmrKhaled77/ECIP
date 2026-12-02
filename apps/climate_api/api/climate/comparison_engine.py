@@ -449,11 +449,15 @@ def _geography_reference(side):
     return {"type": side.geography_type, **row}
 
 
-def summarize_side(side, qs, identity_fields, aggregation):
+def summarize_side(side, qs, identity_fields, aggregation, monthly_bucket_rows=None):
     selected_identity = list(identity_fields)
     # Deduplicate field names while retaining deterministic grouping order.
     selected_identity = list(dict.fromkeys(selected_identity))
-    matched_monthly_rows = _bucket_rows(qs, ["year", "month", *selected_identity], aggregation)
+    matched_monthly_rows = (
+        monthly_bucket_rows
+        if monthly_bucket_rows is not None
+        else _bucket_rows(qs, ["year", "month", *selected_identity], aggregation)
+    )
     matched_count = sum(row["row_count"] for row in matched_monthly_rows)
     excluded_count = 0
     monthly_rows = matched_monthly_rows
@@ -586,6 +590,56 @@ def summarize_side(side, qs, identity_fields, aggregation):
     return result, warnings
 
 
+def summarize_location_values(side, qs, identity_fields, aggregation):
+    """Add per-location averages for the comparison map."""
+    if side.geography_type not in ("governorate", "protected_area"):
+        return []
+
+    if side.source == "future":
+        location_field = "geography_code"
+        location_model = Governorate if side.geography_type == "governorate" else ProtectedArea
+    elif side.geography_type == "protected_area":
+        location_field = "protected_area__code"
+        location_model = ProtectedArea
+    else:
+        location_field = "governorate__code"
+        location_model = Governorate
+    selected_identity = list(dict.fromkeys(identity_fields))
+    rows = _bucket_rows(qs, ["year", "month", *selected_identity], aggregation)
+    rows_by_location = defaultdict(list)
+    for row in rows:
+        code = row.get(location_field)
+        if code:
+            rows_by_location[code].append(row)
+
+    names = {
+        row["code"]: row
+        for row in location_model.objects.filter(code__in=rows_by_location).values(
+            "code", "name_ar", "name_en"
+        )
+    }
+    values = []
+    for code, location_rows in sorted(rows_by_location.items()):
+        summary, _ = summarize_side(
+            side,
+            qs.none(),
+            identity_fields,
+            aggregation,
+            monthly_bucket_rows=location_rows,
+        )
+        if summary["average"] is None:
+            continue
+        name = names.get(code, {})
+        values.append({
+            "code": code,
+            "name_ar": name.get("name_ar") or code,
+            "name_en": name.get("name_en") or code,
+            "geography_type": side.geography_type,
+            "average": summary["average"],
+        })
+    return values
+
+
 def compare_to_baseline(base, other, allow_pct):
     base_average, other_average = base["average"], other["average"]
     difference = percentage = None
@@ -640,6 +694,10 @@ def run_comparison(payload):
     for side in sides:
         qs, identity_fields = get_side_queryset(side, variable)
         summary, side_warnings = summarize_side(side, qs, identity_fields, aggregation)
+        if side.geography_type in ("governorate", "protected_area"):
+            summary["location_values"] = summarize_location_values(
+                side, qs, identity_fields, aggregation
+            )
         summaries.append(summary)
         warnings.extend(side_warnings)
 
