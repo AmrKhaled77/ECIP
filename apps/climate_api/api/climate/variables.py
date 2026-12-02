@@ -4,6 +4,7 @@
 from rest_framework.decorators import api_view
 from rest_framework.response import Response
 
+from apps.climate_api.api.climate.palettes import get_climate_metric_colors
 from apps.climate_api.models import ClimateVariable
 
 
@@ -20,6 +21,7 @@ def climate_variables_list(request):
             "name_fr": getattr(var, "name_fr", "") or var.name_en,
             "unit": var.unit,
             "source_parameter": var.source_parameter,
+            "colors": get_climate_metric_colors(var.code),
         })
 
     return Response(data)

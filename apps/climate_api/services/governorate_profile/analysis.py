@@ -3,6 +3,7 @@ from collections import defaultdict
 from statistics import mean
 from django.db.models import Avg, Count, Max, Min
 
+from apps.climate_api.api.climate.palettes import get_climate_metric_colors
 from apps.climate_api.models import (
     ClimateObservation,
     ClimateVariable,
@@ -206,6 +207,7 @@ def _localized_variable(variable):
         "name_fr": variable.name_fr or variable.name_en,
         "unit": variable.unit,
         "source_parameter": variable.source_parameter,
+        "colors": get_climate_metric_colors(variable.code),
     }
 
 
