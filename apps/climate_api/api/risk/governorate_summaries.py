@@ -31,6 +31,7 @@ AR_LABELS = [
 ]
 
 COLORS = ["#22c55e", "#84cc16", "#facc15", "#f97316", "#dc2626"]
+SUMMARY_GENERATOR_VERSION = "nodata-v1"
 
 NAME_TO_CODE = {
     "red sea": "red_sea",
@@ -375,6 +376,19 @@ def _class_distribution(values, classes):
     ]
 
 
+def _extract_valid_values(clipped, scale, nodata_values):
+    values = np.ma.asarray(clipped).compressed().astype("float64")
+    values = values[np.isfinite(values)]
+
+    for nodata in nodata_values:
+        if nodata is not None:
+            nodata = float(nodata)
+            if np.isfinite(nodata):
+                values = values[values != nodata]
+
+    return values * scale
+
+
 def generate_governorate_summaries(layer):
     raster_path = _resolve_raster(layer)
     geojson_path = _find_geojson()
@@ -413,9 +427,11 @@ def generate_governorate_summaries(layer):
                     indexes=1,
                     all_touched=False,
                 )
-
-                values = np.ma.asarray(clipped).compressed().astype("float64")
-                values = values[np.isfinite(values)] * scale
+                values = _extract_valid_values(
+                    clipped,
+                    scale,
+                    (src.nodata, layer.nodata_value),
+                )
 
             except (ValueError, WindowError):
                 values = np.array([], dtype="float64")
@@ -462,6 +478,7 @@ def generate_governorate_summaries(layer):
                             values, classes
                         ),
                         "generated_at": timezone.now().isoformat(),
+                        "generator_version": SUMMARY_GENERATOR_VERSION,
                     },
                 },
             )
@@ -489,6 +506,9 @@ def ensure_governorate_summaries(layer, force=False):
             and latest.updated_at
             and latest.updated_at < layer.updated_at
         )
+        or (
+            latest.metadata_json or {}
+        ).get("generator_version") != SUMMARY_GENERATOR_VERSION
     )
 
     if force or stale:

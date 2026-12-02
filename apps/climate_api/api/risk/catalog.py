@@ -130,15 +130,18 @@ def risk_raster_preview_png(request, layer_id):
             out_width = max(1, int(round(src.width * scale)))
             out_height = max(1, int(round(src.height * scale)))
 
-            arr = src.read(
+            raw_arr = src.read(
                 1,
                 out_shape=(out_height, out_width),
                 masked=True,
                 resampling=Resampling.nearest,
             ).astype("float64")
 
-        arr = arr * float(layer.value_scale or 1.0)
-        mask = np.ma.getmaskarray(arr) | ~np.isfinite(arr.filled(np.nan))
+        raw_values = np.asarray(raw_arr.filled(np.nan), dtype="float64")
+        mask = np.ma.getmaskarray(raw_arr) | ~np.isfinite(raw_values)
+        if layer.nodata_value is not None and np.isfinite(float(layer.nodata_value)):
+            mask |= raw_values == float(layer.nodata_value)
+        arr = np.ma.array(raw_values * float(layer.value_scale or 1.0), mask=mask)
         valid = arr.compressed()
 
         if valid.size == 0:
@@ -146,8 +149,15 @@ def risk_raster_preview_png(request, layer_id):
                 "Raster contains no valid values.", status=400, layer_id=layer.id
             )
 
-        vmin = layer.scaled_min
-        vmax = layer.scaled_max
+        try:
+            vmin = float(request.query_params.get("vmin", layer.scaled_min)) if request.query_params.get("vmin", layer.scaled_min) is not None else None
+            vmax = float(request.query_params.get("vmax", layer.scaled_max)) if request.query_params.get("vmax", layer.scaled_max) is not None else None
+        except (TypeError, ValueError):
+            return json_error("vmin and vmax must be valid numbers.", status=400, layer_id=layer.id)
+        if ((vmin is not None and not np.isfinite(vmin))
+                or (vmax is not None and not np.isfinite(vmax))
+                or (vmin is not None and vmax is not None and vmax <= vmin)):
+            return json_error("vmin and vmax must be finite and vmax must exceed vmin.", status=400, layer_id=layer.id)
         if vmin is None:
             vmin = float(valid.min())
         if vmax is None:
