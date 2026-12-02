@@ -22,6 +22,7 @@ from .comparison import (
     climate_comparison,
     climate_compare,
     climate_compare_options,
+    climate_compare_geographies,
 )
 
 from .uploads import upload_netcdf, import_netcdf_to_db

@@ -9,7 +9,12 @@ from apps.climate_api.models import (
 )
 
 
-from .comparison_engine import ComparisonError, comparison_options, run_comparison
+from .comparison_engine import (
+    ComparisonError,
+    comparison_geographies,
+    comparison_options,
+    run_comparison,
+)
 from .helpers import apply_month_filter, build_year_series, summarize_queryset
 
 
@@ -177,3 +182,12 @@ def climate_compare(request):
 def climate_compare_options(request):
     """Scenarios/models in the future table and governorate-code mismatches."""
     return Response(comparison_options())
+
+
+@api_view(["GET"])
+def climate_compare_geographies(request):
+    """Return locations with data for the selected variable and side filters."""
+    try:
+        return Response(comparison_geographies(request.query_params))
+    except ComparisonError as exc:
+        return Response({"error": exc.message, **exc.extra}, status=exc.status)

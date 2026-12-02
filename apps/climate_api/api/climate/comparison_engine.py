@@ -1,4 +1,5 @@
 """Climate comparisons over historical and future observation datasets."""
+import calendar
 from collections import defaultdict
 from dataclasses import dataclass
 from statistics import mean
@@ -258,6 +259,20 @@ def _mean_or_none(values):
     return mean(values) if values else None
 
 
+def _month_has_complete_time_coverage(row, side):
+    if side.source == "historical" or side.temporal_resolution == "monthly":
+        expected_records = 1
+    else:
+        days = calendar.monthrange(row["year"], row["month"])[1]
+        if side.temporal_resolution == "daily":
+            expected_records = 1 if side.day is not None else days
+        elif side.day is not None:
+            expected_records = 1 if side.hour is not None else 24
+        else:
+            expected_records = days if side.hour is not None else days * 24
+    return row["row_count"] >= expected_records
+
+
 def _aggregate_expression(aggregation):
     return Sum("value") if aggregation == "annual_total" else Avg("value")
 
@@ -413,8 +428,8 @@ def _geography_reference(side):
         return {
             "type": side.geography_type,
             "code": None,
-            "name_ar": f"كل {side.geography_type}",
-            "name_en": f"All {side.geography_type.replace('_', ' ')}s",
+            "name_ar": "كل المواقع المطابقة",
+            "name_en": "All matching locations",
         }
 
     if side.geography_type == "governorate":
@@ -438,7 +453,30 @@ def summarize_side(side, qs, identity_fields, aggregation):
     selected_identity = list(identity_fields)
     # Deduplicate field names while retaining deterministic grouping order.
     selected_identity = list(dict.fromkeys(selected_identity))
-    monthly_rows = _bucket_rows(qs, ["year", "month", *selected_identity], aggregation)
+    matched_monthly_rows = _bucket_rows(qs, ["year", "month", *selected_identity], aggregation)
+    matched_count = sum(row["row_count"] for row in matched_monthly_rows)
+    excluded_count = 0
+    monthly_rows = matched_monthly_rows
+    if side.month == "all" and matched_monthly_rows:
+        rows_by_series_year = defaultdict(list)
+        for row in matched_monthly_rows:
+            identity = tuple(row[field] for field in selected_identity)
+            rows_by_series_year[(row["year"], identity)].append(row)
+        complete_series_years = {
+            key for key, rows in rows_by_series_year.items()
+            if len(rows) == 12 and all(_month_has_complete_time_coverage(row, side) for row in rows)
+        }
+        monthly_rows = [
+            row for row in matched_monthly_rows
+            if (row["year"], tuple(row[field] for field in selected_identity)) in complete_series_years
+        ]
+    elif side.month != "all":
+        monthly_rows = [
+            row for row in matched_monthly_rows
+            if _month_has_complete_time_coverage(row, side)
+        ]
+    excluded_count = matched_count - sum(row["row_count"] for row in monthly_rows)
+
     annual_rows = _annual_rows_from_monthly(monthly_rows, selected_identity, aggregation)
 
     # Aggregate time slots per location/model/member before combining them so
@@ -458,7 +496,9 @@ def summarize_side(side, qs, identity_fields, aggregation):
         "average": _round(average),
         "minimum": _round(minimum),
         "maximum": _round(maximum),
-        "count": sum(row["row_count"] for row in monthly_rows),
+        "count": matched_count,
+        "used_count": sum(row["row_count"] for row in monthly_rows),
+        "excluded_count": excluded_count,
     }
     ensemble = _model_ensemble(annual_rows, side)
     if ensemble and ensemble["model_count"]:
@@ -495,10 +535,22 @@ def summarize_side(side, qs, identity_fields, aggregation):
                 "Select a source and data mode to compare a single series."
             )
 
-    if summary["count"] == 0:
+    if matched_count == 0:
         warnings.append(f"'{side.label}': no records matched the selected filters and date range.")
-    elif side.month == "all" and any(point["months_covered"] < 12 for point in series):
-        warnings.append(f"'{side.label}': one or more years have fewer than 12 months of data.")
+    elif excluded_count:
+        warnings.append(
+            f"'{side.label}': {excluded_count} matched records were excluded because their location/model series-year did not have complete monthly and time-step coverage."
+        )
+        if not monthly_rows:
+            warnings.append(f"'{side.label}': no complete series-years remain for the selected period.")
+    if monthly_rows and summary["used_count"] < 12:
+        warnings.append(
+            f"'{side.label}': only {summary['used_count']} records were used; this is a small sample for a climate comparison."
+        )
+    elif monthly_rows and len(series) < 3:
+        warnings.append(
+            f"'{side.label}': only {len(series)} complete year(s) contribute to the comparison; interpret the period average cautiously."
+        )
 
     geography = _geography_reference(side)
     result = {
@@ -615,15 +667,33 @@ def run_comparison(payload):
         response.setdefault("notes", []).append(
             "Annual total sums each selected record within a year, then averages those yearly totals across the selected period. Use it for accumulated variables such as precipitation."
         )
+        if len({side.month for side in sides}) > 1:
+            response["notes"].append(
+                "The sides use different month scopes. A selected-month total is a monthly total, while an all-months total is an annual total."
+            )
         if not allow_pct:
             response["notes"].append("Annual totals are generally not meaningful for temperature; use average value for this variable.")
     resolutions = {
         side["temporal_resolution"] if side["source"] == "future" else "monthly"
         for side in summaries
     }
-    if aggregation == "average" and len(resolutions) > 1:
+    if len(resolutions) > 1:
         response.setdefault("notes", []).append(
-            "The sides use different time resolutions. Average value means the mean of stored records at each side's resolution."
+            "The sides use different time resolutions. Each side is summarized at its stored time step, so direct differences need extra care."
+        )
+    geography_types = {side.geography_type for side in sides}
+    if len(geography_types) > 1:
+        response.setdefault("notes", []).append(
+            "The sides use different geography types; their spatial units may not be directly comparable."
+        )
+    historical_streams = {
+        (side.data_source, side.data_mode)
+        for side in sides
+        if side.source == "historical"
+    }
+    if len(historical_streams) > 1:
+        response.setdefault("notes", []).append(
+            "Historical sides use different data sources or modes; differences may reflect source processing as well as climate."
         )
     if warnings:
         response["warnings"] = warnings
@@ -674,4 +744,193 @@ def comparison_options():
         "future_governorate_codes": [],
         "unmatched_future_codes": [],
         "governorates_without_future_data": [],
+    }
+
+
+def comparison_geographies(params):
+    """Return locations that have records for the selected comparison side."""
+    source = _optional_text(params.get("source"))
+    if source not in ("historical", "future"):
+        raise ComparisonError("'source' must be 'historical' or 'future'.")
+
+    variable_code = _optional_text(params.get("variable"))
+    if not variable_code:
+        raise ComparisonError("'variable' is required.")
+    try:
+        variable = ClimateVariable.objects.get(code=variable_code)
+    except ClimateVariable.DoesNotExist:
+        raise ComparisonError(f"Variable '{variable_code}' was not found.", status=404)
+
+    geography_type = _optional_text(params.get("geography_type"))
+    if source == "historical" and geography_type not in HISTORICAL_GEOGRAPHIES:
+        raise ComparisonError(
+            f"Historical geography_type must be one of {sorted(HISTORICAL_GEOGRAPHIES)}."
+        )
+
+    start_year = end_year = None
+    try:
+        if params.get("start_year") not in (None, ""):
+            start_year = int(params.get("start_year"))
+        if params.get("end_year") not in (None, ""):
+            end_year = int(params.get("end_year"))
+    except (TypeError, ValueError):
+        raise ComparisonError("'start_year' and 'end_year' must be integers.")
+    if start_year is not None and end_year is not None and start_year > end_year:
+        raise ComparisonError("'start_year' cannot be greater than 'end_year'.")
+
+    month = _parse_month(params.get("month"))
+    selected_geography_code = _optional_text(params.get("geography_code"))
+    available_years = []
+    available_months = []
+    available_days = []
+    available_hours = []
+    if source == "historical":
+        if geography_type == "protected_area":
+            qs = ProtectedAreaClimateObservation.objects.filter(variable=variable)
+            data_source = _optional_text(params.get("data_source"))
+            data_mode = _optional_text(params.get("data_mode"))
+            if data_source:
+                qs = qs.filter(source=data_source)
+            if data_mode:
+                qs = qs.filter(data_mode=data_mode)
+            year_qs = qs.filter(protected_area__code=selected_geography_code) if selected_geography_code else qs
+            if month != "all":
+                year_qs = year_qs.filter(month=int(month))
+            available_years = list(year_qs.values_list("year", flat=True).distinct().order_by("year"))
+            if start_year is not None:
+                qs = qs.filter(year__gte=start_year)
+            if end_year is not None:
+                qs = qs.filter(year__lte=end_year)
+            month_qs = qs.filter(protected_area__code=selected_geography_code) if selected_geography_code else qs
+            available_months = list(month_qs.values_list("month", flat=True).distinct().order_by("month"))
+            if month != "all":
+                qs = qs.filter(month=int(month))
+            rows = qs.values(
+                "protected_area__code", "protected_area__name_ar", "protected_area__name_en"
+            ).annotate(record_count=Count("id")).order_by("protected_area__name_en")
+            geographies = [
+                {
+                    "geography_type": geography_type,
+                    "geography_code": row["protected_area__code"],
+                    "name_ar": row["protected_area__name_ar"],
+                    "name_en": row["protected_area__name_en"],
+                    "record_count": row["record_count"],
+                }
+                for row in rows
+            ]
+        else:
+            qs = ClimateObservation.objects.filter(variable=variable)
+            data_source = _optional_text(params.get("data_source"))
+            data_mode = _optional_text(params.get("data_mode"))
+            if data_source:
+                qs = qs.filter(source=data_source)
+            if data_mode:
+                qs = qs.filter(data_mode=data_mode)
+            year_qs = qs.filter(governorate__code=selected_geography_code) if selected_geography_code else qs
+            if month != "all":
+                year_qs = year_qs.filter(month=int(month))
+            available_years = list(year_qs.values_list("year", flat=True).distinct().order_by("year"))
+            if start_year is not None:
+                qs = qs.filter(year__gte=start_year)
+            if end_year is not None:
+                qs = qs.filter(year__lte=end_year)
+            month_qs = qs.filter(governorate__code=selected_geography_code) if selected_geography_code else qs
+            available_months = list(month_qs.values_list("month", flat=True).distinct().order_by("month"))
+            if month != "all":
+                qs = qs.filter(month=int(month))
+            rows = qs.values(
+                "governorate__code", "governorate__name_ar", "governorate__name_en"
+            ).annotate(record_count=Count("id")).order_by("governorate__name_en")
+            geographies = [
+                {
+                    "geography_type": geography_type,
+                    "geography_code": row["governorate__code"],
+                    "name_ar": row["governorate__name_ar"],
+                    "name_en": row["governorate__name_en"],
+                    "record_count": row["record_count"],
+                }
+                for row in rows
+            ]
+    else:
+        qs = FutureClimateObservation.objects.filter(variable=variable)
+        filters = {
+            "geography_type": geography_type,
+            "scenario_family": _optional_text(params.get("scenario_family")),
+            "scenario": _optional_text(params.get("scenario")),
+            "model_name": _optional_text(params.get("model_name")),
+            "ensemble_member": _optional_text(params.get("ensemble_member")),
+            "temporal_resolution": _optional_text(params.get("temporal_resolution")),
+            "source": _optional_text(params.get("future_source")),
+            "data_quality": _optional_text(params.get("data_quality")),
+            "method": _optional_text(params.get("method")),
+        }
+        for field, value in filters.items():
+            if value:
+                qs = qs.filter(**{field: value})
+        time_filters = {}
+        for field in ("day", "hour"):
+            value = params.get(field)
+            if value not in (None, ""):
+                try:
+                    time_filters[field] = int(value)
+                except (TypeError, ValueError):
+                    raise ComparisonError(f"'{field}' must be an integer.")
+
+        year_qs = qs.filter(geography_code=selected_geography_code) if selected_geography_code else qs
+        if month != "all":
+            year_qs = year_qs.filter(month=int(month))
+        for field, value in time_filters.items():
+            year_qs = year_qs.filter(**{field: value})
+        available_years = list(year_qs.values_list("year", flat=True).distinct().order_by("year"))
+        if start_year is not None:
+            qs = qs.filter(year__gte=start_year)
+        if end_year is not None:
+            qs = qs.filter(year__lte=end_year)
+
+        option_qs = qs.filter(geography_code=selected_geography_code) if selected_geography_code else qs
+        month_options_qs = option_qs
+        for field, value in time_filters.items():
+            month_options_qs = month_options_qs.filter(**{field: value})
+        available_months = list(month_options_qs.values_list("month", flat=True).distinct().order_by("month"))
+        if month != "all":
+            option_qs = option_qs.filter(month=int(month))
+        if "hour" in time_filters:
+            option_qs = option_qs.filter(hour=time_filters["hour"])
+        available_days = list(
+            option_qs.exclude(day__isnull=True)
+            .values_list("day", flat=True).distinct().order_by("day")
+        )
+
+        hour_options_qs = option_qs
+        if "day" in time_filters:
+            hour_options_qs = hour_options_qs.filter(day=time_filters["day"])
+        available_hours = list(
+            hour_options_qs.exclude(hour__isnull=True)
+            .values_list("hour", flat=True).distinct().order_by("hour")
+        )
+
+        if month != "all":
+            qs = qs.filter(month=int(month))
+        for field, value in time_filters.items():
+            qs = qs.filter(**{field: value})
+        rows = qs.values(
+            "geography_type", "geography_code", "geography_name_ar", "geography_name_en"
+        ).annotate(record_count=Count("id")).order_by("geography_name_en", "geography_code")
+        geographies = [
+            {
+                "geography_type": row["geography_type"],
+                "geography_code": row["geography_code"],
+                "name_ar": row["geography_name_ar"],
+                "name_en": row["geography_name_en"],
+                "record_count": row["record_count"],
+            }
+            for row in rows
+        ]
+
+    return {
+        "geographies": geographies,
+        "available_years": available_years,
+        "available_months": available_months,
+        "available_days": available_days,
+        "available_hours": available_hours,
     }
