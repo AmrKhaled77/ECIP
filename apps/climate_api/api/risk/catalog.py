@@ -125,7 +125,7 @@ def risk_raster_preview_png(request, layer_id):
 
     try:
         with rasterio.open(raster_path) as src:
-            max_side = 1800
+            max_side = 4096 if request.query_params.get("pixel_detail") == "true" else 1800
             scale = min(1.0, max_side / max(src.width, src.height))
             out_width = max(1, int(round(src.width * scale)))
             out_height = max(1, int(round(src.height * scale)))
