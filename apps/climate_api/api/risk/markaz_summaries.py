@@ -7,7 +7,11 @@ import rasterio
 from rasterio.errors import WindowError
 from rasterio.mask import mask
 
-from apps.climate_api.api.risk.governorate_summaries import _class_for_value, _get_classes
+from apps.climate_api.api.risk.governorate_summaries import (
+    _class_for_value,
+    _extract_valid_values,
+    _get_classes,
+)
 from apps.climate_api.models.markaz import Markaz
 from apps.climate_api.models.risk import RiskMarkazSummary
 from apps.climate_api.utils.risk.risk_helpers import resolve_managed_raster_path
@@ -76,8 +80,11 @@ def ensure_markaz_summaries(layer, governorate_code):
                     indexes=1,
                     all_touched=False,
                 )
-                values = np.ma.asarray(clipped).compressed().astype("float64")
-                values = values[np.isfinite(values)] * scale
+                values = _extract_valid_values(
+                    clipped,
+                    scale,
+                    (src.nodata, layer.nodata_value),
+                )
             except (ValueError, WindowError):
                 values = np.array([], dtype="float64")
 

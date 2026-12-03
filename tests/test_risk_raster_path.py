@@ -7,11 +7,28 @@ from unittest.mock import patch
 from django.test import RequestFactory, SimpleTestCase, override_settings
 
 from apps.climate_api.api.risk.catalog import risk_raster_preview_png
+from apps.climate_api.api.risk.governorate_summaries import _extract_valid_values
 from apps.climate_api.models.risk import RiskGeotiffLayer
 from apps.climate_api.utils.risk.risk_helpers import resolve_managed_raster_path
 
 
 class ResolveManagedRasterPathTests(SimpleTestCase):
+    def test_nodata_values_are_removed_before_summary_scaling(self):
+        import numpy as np
+
+        clipped = np.ma.array(
+            [0.0, 1.0, -9999.0, 65535.0],
+            mask=[False, False, False, False],
+        )
+
+        values = _extract_valid_values(
+            clipped,
+            scale=10.0,
+            nodata_values=(-9999.0, 65535.0),
+        )
+
+        np.testing.assert_array_equal(values, np.array([0.0, 10.0]))
+
     def setUp(self):
         temp_dir = TemporaryDirectory()
         self.addCleanup(temp_dir.cleanup)
