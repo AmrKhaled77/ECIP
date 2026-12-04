@@ -41,6 +41,44 @@ def _cached_summaries_are_fresh(layer, governorate_code, expected_count):
     )
 
 
+def read_markaz_statistics(layer, boundaries, raster_path):
+    """Yield district statistics from the raster without persisting them."""
+    classes = _get_classes(layer)
+    configured_classes = layer.classification_json if isinstance(layer.classification_json, list) else []
+    for index, configured in enumerate(configured_classes[:len(classes)]):
+        color = configured.get("color") if isinstance(configured, dict) else None
+        if isinstance(color, str) and color.strip():
+            classes[index]["color"] = color.strip()
+    scale = float(layer.value_scale or 1)
+
+    with rasterio.open(raster_path) as src:
+        if src.crs is None or src.crs.to_epsg() != 4326:
+            raise ValueError(f"Expected a WGS84 / EPSG:4326 raster. Found: {src.crs}")
+
+        for markaz, geometry in boundaries:
+            try:
+                clipped, _ = mask(src, [geometry], crop=True, filled=False, indexes=1, all_touched=False)
+            except (ValueError, WindowError):
+                yield markaz, dict(NO_DATA)
+                continue
+
+            values = _extract_valid_values(clipped, scale, (src.nodata, layer.nodata_value))
+            if not values.size:
+                yield markaz, dict(NO_DATA)
+                continue
+
+            mean_value = float(np.mean(values))
+            risk = _class_for_value(mean_value, classes)
+            yield markaz, {
+                "pixel_count": int(values.size),
+                "mean_value": mean_value,
+                "risk_class": risk["class"],
+                "risk_label_ar": risk["label_ar"],
+                "risk_label_en": risk["label_en"],
+                "risk_color": risk["color"],
+            }
+
+
 def ensure_markaz_summaries(layer, governorate_code):
     """Compute and persist average scaled pixels for the governorate's Markaz."""
     markaze = list(
@@ -56,65 +94,22 @@ def ensure_markaz_summaries(layer, governorate_code):
     if path_error or raster_path is None:
         raise FileNotFoundError("Risk raster file is missing or is outside managed uploads.")
 
-    classes = _get_classes(layer)
-    configured_classes = layer.classification_json if isinstance(layer.classification_json, list) else []
-    for index, configured in enumerate(configured_classes[:len(classes)]):
-        color = configured.get("color") if isinstance(configured, dict) else None
-        if isinstance(color, str) and color.strip():
-            classes[index]["color"] = color.strip()
-    scale = float(layer.value_scale or 1)
-    markaz_codes = []
-
-    with rasterio.open(raster_path) as src:
-        if src.crs is None or src.crs.to_epsg() != 4326:
-            raise ValueError(f"Expected a WGS84 / EPSG:4326 raster. Found: {src.crs}")
-
-        for markaz in markaze:
-            markaz_codes.append(markaz.code)
-            try:
-                clipped, _ = mask(
-                    src,
-                    [json.loads(markaz.geom.geojson)],
-                    crop=True,
-                    filled=False,
-                    indexes=1,
-                    all_touched=False,
-                )
-                values = _extract_valid_values(
-                    clipped,
-                    scale,
-                    (src.nodata, layer.nodata_value),
-                )
-            except (ValueError, WindowError):
-                values = np.array([], dtype="float64")
-
-            stats = dict(NO_DATA)
-            if values.size:
-                mean_value = float(np.mean(values))
-                risk = _class_for_value(mean_value, classes)
-                stats = {
-                    "pixel_count": int(values.size),
-                    "mean_value": mean_value,
-                    "risk_class": risk["class"],
-                    "risk_label_ar": risk["label_ar"],
-                    "risk_label_en": risk["label_en"],
-                    "risk_color": risk["color"],
-                }
-
-            RiskMarkazSummary.objects.update_or_create(
-                layer_id=layer.pk,
-                markaz_code=markaz.code,
-                defaults={
-                    "markaz_name_ar": markaz.name_ar,
-                    "markaz_name_en": markaz.name_en,
-                    "governorate_code": governorate_code,
-                    **stats,
-                },
-            )
+    boundaries = ((markaz, json.loads(markaz.geom.geojson)) for markaz in markaze)
+    for markaz, stats in read_markaz_statistics(layer, boundaries, raster_path):
+        RiskMarkazSummary.objects.update_or_create(
+            layer_id=layer.pk,
+            markaz_code=markaz.code,
+            defaults={
+                "markaz_name_ar": markaz.name_ar,
+                "markaz_name_en": markaz.name_en,
+                "governorate_code": governorate_code,
+                **stats,
+            },
+        )
 
     RiskMarkazSummary.objects.filter(
         layer_id=layer.pk,
         governorate_code__iexact=governorate_code,
-    ).exclude(markaz_code__in=markaz_codes).delete()
+    ).exclude(markaz_code__in=[markaz.code for markaz in markaze]).delete()
 
     return {"cached": False, "count": len(markaze)}

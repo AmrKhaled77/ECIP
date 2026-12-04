@@ -86,7 +86,7 @@ def _find_geojson():
     ]
 
     for root in _project_roots():
-        for folder in ("public/data", "data"):
+        for folder in ("public/data", "Public/data", "data"):
             for filename in filenames:
                 path = root / folder / filename
                 if path.exists():
@@ -115,7 +115,7 @@ def _resolve_raster(layer):
 
 
 
-def _governorate_identity(feature):
+def _governorate_identity(feature, governorates):
     props = feature.get("properties") or {}
 
     name_ar = (
@@ -145,8 +145,6 @@ def _governorate_identity(feature):
         or ""
     )
 
-    governorates = Governorate.objects.exclude(code="all_egypt")
-
     # Match by English or Arabic name first.
     candidates = [name_en, name_ar]
 
@@ -160,11 +158,11 @@ def _governorate_identity(feature):
             normalized.replace(" ", "_"),
         )
 
-        gov = governorates.filter(code__iexact=possible_code).first()
+        gov = governorates.get(possible_code)
         if gov:
             return gov.code, gov.name_ar, gov.name_en
 
-        for gov in governorates:
+        for gov in governorates.values():
             if normalized in {
                 _normalize(gov.name_en),
                 _normalize(gov.name_ar),
@@ -179,7 +177,7 @@ def _governorate_identity(feature):
             normalized_code.replace(" ", "_"),
         )
 
-        gov = governorates.filter(code__iexact=possible_code).first()
+        gov = governorates.get(possible_code)
         if gov:
             return gov.code, gov.name_ar, gov.name_en
 
@@ -389,6 +387,46 @@ def _extract_valid_values(clipped, scale, nodata_values):
     return values * scale
 
 
+def governorate_raster_statistics(src, geometry, layer, classes):
+    try:
+        clipped, _ = mask(src, [geometry], crop=True, filled=False, indexes=1, all_touched=False)
+    except (ValueError, WindowError):
+        values = np.array([], dtype="float64")
+    else:
+        values = _extract_valid_values(clipped, float(layer.value_scale or 1), (src.nodata, layer.nodata_value))
+
+    if not values.size:
+        return {
+            "pixel_count": 0,
+            "min_value": None,
+            "max_value": None,
+            "mean_value": None,
+            "median_value": None,
+            "std_value": None,
+            "risk_class": None,
+            "risk_label_ar": "لا توجد بيانات",
+            "risk_label_en": "No Data",
+            "risk_color": "#94a3b8",
+            "class_distribution": _class_distribution(values, classes),
+        }
+
+    mean_value = float(np.mean(values))
+    risk = _class_for_value(mean_value, classes)
+    return {
+        "pixel_count": int(values.size),
+        "min_value": float(np.min(values)),
+        "max_value": float(np.max(values)),
+        "mean_value": mean_value,
+        "median_value": float(np.median(values)),
+        "std_value": float(np.std(values)),
+        "risk_class": risk["class"],
+        "risk_label_ar": risk["label_ar"],
+        "risk_label_en": risk["label_en"],
+        "risk_color": risk["color"],
+        "class_distribution": _class_distribution(values, classes),
+    }
+
+
 def generate_governorate_summaries(layer):
     raster_path = _resolve_raster(layer)
     geojson_path = _find_geojson()
@@ -401,7 +439,7 @@ def generate_governorate_summaries(layer):
         raise ValueError("Governorates GeoJSON contains no features.")
 
     classes = _get_classes(layer)
-    scale = float(layer.value_scale or 1)
+    governorates = {gov.code.lower(): gov for gov in Governorate.objects.exclude(code="all_egypt")}
     seen_codes = []
 
     with rasterio.open(raster_path) as src:
@@ -415,56 +453,11 @@ def generate_governorate_summaries(layer):
             if not geometry:
                 continue
 
-            code, name_ar, name_en = _governorate_identity(feature)
+            code, name_ar, name_en = _governorate_identity(feature, governorates)
             seen_codes.append(code)
 
-            try:
-                clipped, _ = mask(
-                    src,
-                    [geometry],
-                    crop=True,
-                    filled=False,
-                    indexes=1,
-                    all_touched=False,
-                )
-                values = _extract_valid_values(
-                    clipped,
-                    scale,
-                    (src.nodata, layer.nodata_value),
-                )
-
-            except (ValueError, WindowError):
-                values = np.array([], dtype="float64")
-
-            if values.size:
-                mean_value = float(np.mean(values))
-                risk = _class_for_value(mean_value, classes)
-
-                stats = {
-                    "pixel_count": int(values.size),
-                    "min_value": float(np.min(values)),
-                    "max_value": float(np.max(values)),
-                    "mean_value": mean_value,
-                    "median_value": float(np.median(values)),
-                    "std_value": float(np.std(values)),
-                    "risk_class": risk["class"],
-                    "risk_label_ar": risk["label_ar"],
-                    "risk_label_en": risk["label_en"],
-                    "risk_color": risk["color"],
-                }
-            else:
-                stats = {
-                    "pixel_count": 0,
-                    "min_value": None,
-                    "max_value": None,
-                    "mean_value": None,
-                    "median_value": None,
-                    "std_value": None,
-                    "risk_class": None,
-                    "risk_label_ar": "لا توجد بيانات",
-                    "risk_label_en": "No Data",
-                    "risk_color": "#94a3b8",
-                }
+            stats = governorate_raster_statistics(src, geometry, layer, classes)
+            distribution = stats.pop("class_distribution")
 
             RiskGovernorateSummary.objects.update_or_create(
                 layer=layer,
@@ -474,9 +467,7 @@ def generate_governorate_summaries(layer):
                     "governorate_name_en": name_en,
                     **stats,
                     "metadata_json": {
-                        "class_distribution": _class_distribution(
-                            values, classes
-                        ),
+                        "class_distribution": distribution,
                         "generated_at": timezone.now().isoformat(),
                         "generator_version": SUMMARY_GENERATOR_VERSION,
                     },

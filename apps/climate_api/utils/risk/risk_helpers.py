@@ -34,7 +34,12 @@ def resolve_managed_raster_path(raw_path):
     if uploads_index is None:
         return None, "outside_allowed_roots"
 
-    candidate = project_root.joinpath(*parts[uploads_index:])
+    relative_parts = parts[uploads_index:]
+    candidate = project_root.joinpath(*relative_parts)
+    # Older seed runs used uploads as the storage root and kept the original
+    # uploads/risk_rasters/pre_loaded reference in the database.
+    if relative_parts[:3] == ["uploads", "risk_rasters", "pre_loaded"] and not candidate.exists():
+        candidate = project_root.joinpath("uploads", *relative_parts)
 
     try:
         resolved = candidate.resolve(strict=True)

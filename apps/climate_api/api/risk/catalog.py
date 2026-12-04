@@ -156,7 +156,8 @@ def risk_raster_preview_png(request, layer_id):
             return json_error("vmin and vmax must be valid numbers.", status=400, layer_id=layer.id)
         if ((vmin is not None and not np.isfinite(vmin))
                 or (vmax is not None and not np.isfinite(vmax))
-                or (vmin is not None and vmax is not None and vmax <= vmin)):
+                or (vmin is not None and vmax is not None and vmax <= vmin
+                    and ("vmin" in request.query_params or "vmax" in request.query_params))):
             return json_error("vmin and vmax must be finite and vmax must exceed vmin.", status=400, layer_id=layer.id)
         if vmin is None:
             vmin = float(valid.min())
